@@ -72,6 +72,7 @@ Frontend: `src/App.tsx` (routes + role guards), `src/components/Shell.tsx` (nav 
 
 - 4 banks (HDFC, ICICI, SBIN, UTIB), 12 customers, ~300 seeded transactions, 8 typologies.
 - Deterministic seed relative to "now"; re-running shifts timestamps but keeps patterns.
+- Threshold updates are `PUT /api/bank/thresholds` (not POST).
 - Passwords are all `demo1234`; demo credentials are served at `GET /api/auth/demo-accounts` and shown on
   the login screen.
 - Seeded workflow state: part of each bank's queue is already triaged (`under_review`, `sar_filed`) and

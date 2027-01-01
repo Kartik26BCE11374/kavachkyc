@@ -72,7 +72,7 @@ names, no PANs, no addresses, no account numbers.
   status to `in_review`. The platform never sees the plaintext.
 - **Privacy ledger.** Exactly what the platform holds: N tokenised attributes, N sealed vault blobs,
   **0 raw fields centrally**, whether cross-bank correlation is on, and the retention window.
-- **DPDP consent, purpose by purpose.** Eight purposes with lawful categories. Statutory purposes are
+- **DPDP consent, purpose by purpose.** Five purposes with lawful categories. Statutory purposes are
   locked; optional ones (marketing, cross-bank correlation) are freely withdrawable, and withdrawing
   cross-bank correlation immediately removes the subject from multi-bank analysis.
 - **Own activity & consent history.** Tokenised transactions stream live, plus an immutable consent log.
@@ -324,7 +324,7 @@ exists; in dev mode the Vite server handles the UI instead.
 | `POST` | `/api/bank/alerts/{id}/status` · `/action` | Triage · hold / block / release |
 | `GET/POST` | `/api/bank/nur` · `/nur/screen` · `PATCH /nur/{id}` | Negative UPI registry |
 | `GET` | `/api/bank/remittances` · `POST /remittance/screen` | Cross-border screening |
-| `GET/POST` | `/api/bank/thresholds` · `/thresholds/preset` | Dynamic thresholds + re-score |
+| `GET/PUT` | `/api/bank/thresholds` · `POST /thresholds/preset` | Dynamic thresholds + re-score |
 | `GET/POST` | `/api/bank/rfis` · `/rfis/{id}` · `/rfis/{id}/submit` · `/download` | Section 12A packages |
 | `GET` | `/api/admin/overview` · `/banks` · `/rfis` · `/nur` · `/audit` | Oversight (no PII) |
 | `POST` | `/api/admin/rfis/{id}/remind` | Audited reminder |
@@ -340,7 +340,7 @@ exists; in dev mode the Vite server handles the UI instead.
 
 | Requirement | How KavachKYC addresses it |
 |---|---|
-| **DPDP 2023** — purpose limitation, consent | Eight purpose-scoped consents, withdrawable, enforced in the engine, logged immutably |
+| **DPDP 2023** — purpose limitation, consent | Five purpose-scoped consents, withdrawable, enforced in the engine, logged immutably |
 | **DPDP 2023** — data minimisation | Tokenised identifiers only; raw KYC sealed per bank; 0 raw fields centrally |
 | **DPDP 2023** — right to access | `/api/customer/export` returns the subject's complete record |
 | **PMLA 2002** — reporting thresholds | Configurable reporting line with a sub-threshold band detector |

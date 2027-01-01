@@ -45,7 +45,7 @@ export function BankThresholds() {
       Object.keys(draft).forEach((k) => {
         if (draft[k] !== data.thresholds[k]) changes[k] = draft[k];
       });
-      const res = await api<any>("/api/bank/thresholds", { body: { thresholds: changes, note } });
+      const res = await api<any>("/api/bank/thresholds", { method: "PUT", body: { thresholds: changes, note } });
       setEngine(res.engine);
       toast.push(`Saved · config v${res.version}. Engine re-scored: +${res.engine.created} new, ${res.engine.updated} updated, ${res.engine.cleared} cleared.`, "ok");
       setNote("");
