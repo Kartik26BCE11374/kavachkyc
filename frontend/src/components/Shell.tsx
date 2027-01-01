@@ -15,7 +15,9 @@ import {
   ListChecks,
   LogOut,
   Menu,
+  Network,
   Radio,
+  ScanFace,
   ScrollText,
   Shield,
   ShieldCheck,
@@ -25,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth, useLive } from "../lib/auth";
+import { FACE_TTL_SECONDS } from "../lib/face";
 import { Copilot } from "./Copilot";
 
 export interface NavItem {
@@ -44,6 +47,7 @@ export function navFor(portal: "customer" | "bank" | "admin"): NavItem[] {
   if (portal === "customer")
     return [
       { to: "/app/customer", label: "Overview", icon: <Gauge size={16} />, end: true },
+      { to: "/app/customer/ckyc", label: "CKYC record", icon: <BadgeCheck size={16} /> },
       { to: "/app/customer/consents", label: "DPDP Consents", icon: <Shield size={16} /> },
       { to: "/app/customer/activity", label: "Activity & logs", icon: <Activity size={16} /> },
     ];
@@ -66,6 +70,7 @@ export function navFor(portal: "customer" | "bank" | "admin"): NavItem[] {
     { to: "/app/admin/ai", label: "AI intelligence", icon: <Cpu size={16} /> },
     { to: "/app/admin/logs", label: "Logs & audit", icon: <ScrollText size={16} /> },
     { to: "/app/admin/security", label: "Security posture", icon: <ShieldCheck size={16} /> },
+    { to: "/app/admin/access", label: "Access control", icon: <Network size={16} /> },
   ];
 }
 
@@ -81,9 +86,18 @@ export function Shell({
   const [open, setOpen] = useState(false);
   const [copilot, setCopilot] = useState(false);
   const [pulse, setPulse] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const navigate = useNavigate();
   const nav = navFor(portal);
   const meta = PORTAL_META[portal];
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+
+  const faceLeft = user?.fv ? Number(user.fv) * 1000 + FACE_TTL_SECONDS * 1000 - now : 0;
+  const faceStale = faceLeft < 10 * 60 * 1000;
 
   useEffect(() => {
     if (!lastAlert) return;
@@ -193,6 +207,22 @@ export function Shell({
           )}
 
           <div className="ml-auto flex items-center gap-2">
+            {portal !== "customer" && user?.fv && (
+              <div
+                className={clsx(
+                  "hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] sm:flex",
+                  faceStale
+                    ? "border-[rgba(251,191,36,0.4)] bg-[rgba(251,191,36,0.1)]"
+                    : "border-[rgba(74,222,128,0.3)] bg-[rgba(74,222,128,0.08)]",
+                )}
+                style={{ color: faceStale ? "var(--medium)" : "var(--low)" }}
+                title={`Face verified ${new Date(Number(user.fv) * 1000).toLocaleTimeString()} from ${user.fv_ip || "this device"} · re-verify before it expires`}
+              >
+                <ScanFace size={11} /> Face verified · <span className="mono">{user.fv_ip || "—"}</span>
+                <span className="opacity-70">·</span>
+                <span className="mono">{faceLeft > 0 ? `${Math.max(1, Math.round(faceLeft / 60000))}m` : "expired"}</span>
+              </div>
+            )}
             <div className="hidden items-center gap-1.5 rounded-full border border-[var(--line)] px-2.5 py-1 text-[10.5px] text-[var(--muted)] md:flex">
               <Cpu size={11} /> AI model active
             </div>

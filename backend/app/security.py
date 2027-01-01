@@ -44,7 +44,7 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
-    "Permissions-Policy": "geolocation=(), microphone=(), camera=(), payment=()",
+    "Permissions-Policy": "geolocation=(), microphone=(), camera=(self), payment=()",
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
     "X-Permitted-Cross-Domain-Policies": "none",
@@ -58,9 +58,17 @@ _counters = {"requests": 0, "blocked": 0, "errors": 0, "started_at": time.time()
 
 
 def client_ip(request: Request) -> str:
+    """Resolve the real peer.
+
+    The platform proxy appends the peer it saw, so the *last* hop is the client.
+    Taking the first hop would let any caller spoof its address with a header and
+    walk straight through the allow list.
+    """
     fwd = request.headers.get("x-forwarded-for")
     if fwd:
-        return fwd.split(",")[0].strip()
+        hops = [h.strip() for h in fwd.split(",") if h.strip()]
+        if hops:
+            return hops[-1]
     return request.client.host if request.client else "unknown"
 
 
@@ -71,6 +79,12 @@ def record_event(kind: str, severity: str, actor: str | None, ip: str | None, de
             "INSERT INTO security_events (at, kind, severity, actor, ip, detail) VALUES (?,?,?,?,?,?)",
             (datetime.utcnow().isoformat(timespec="seconds"), kind, severity, actor, ip, text),
         )
+
+
+def note_failure(email: str) -> int:
+    """Count a failed attempt against the lockout window; returns attempts left."""
+    _failures.setdefault(email, []).append(time.time())
+    return max(0, LOCKOUT_AFTER_FAILURES - len(_failures[email]))
 
 
 def login_guard(ip: str, email: str) -> tuple[bool, str | None]:
@@ -98,8 +112,7 @@ def note_login(email: str, ip: str, success: bool) -> None:
         _failures.pop(email, None)
         record_event("auth.success", "info", email, ip, None)
     else:
-        _failures.setdefault(email, []).append(time.time())
-        remaining = max(0, LOCKOUT_AFTER_FAILURES - len(_failures[email]))
+        remaining = note_failure(email)
         record_event("auth.failure", "medium", email, ip, {"attempts_left": remaining})
 
 
@@ -170,6 +183,17 @@ def posture() -> dict:
         cross_bank_off = conn.execute(
             "SELECT COUNT(*) c FROM consents WHERE purpose='cross_bank_risk_scoring' AND granted=0"
         ).fetchone()["c"]
+        ip_entries = conn.execute(
+            "SELECT COUNT(*) c FROM ip_allowlist WHERE active = 1 "
+            "AND cidr NOT LIKE '127.%' AND cidr NOT LIKE '::1%'"
+        ).fetchone()["c"]
+        pending_access = conn.execute(
+            "SELECT COUNT(*) c FROM access_requests WHERE status = 'pending'"
+        ).fetchone()["c"]
+        faces = conn.execute("SELECT COUNT(*) c FROM face_templates WHERE active = 1").fetchone()["c"]
+        ckyc_done = conn.execute(
+            "SELECT COUNT(*) c FROM ckyc_records WHERE status = 'verified'"
+        ).fetchone()["c"]
 
     from .audit import verify_chain
 
@@ -238,6 +262,27 @@ def posture() -> dict:
             "status": "pass",
             "detail": f"{cross_bank_off} customers currently excluded from cross-bank correlation.",
             "control": "DPDP purpose limitation",
+        },
+        {
+            "id": "perimeter",
+            "title": "Privileged portals are address-restricted",
+            "status": "pass" if ip_entries >= 1 else "warn",
+            "detail": f"{ip_entries} allow-listed workstation(s); {pending_access} access request(s) awaiting FIU-IND.",
+            "control": "IP allow list + approval workflow",
+        },
+        {
+            "id": "face",
+            "title": "Face verification gates privileged sessions",
+            "status": "pass" if faces else "warn",
+            "detail": f"{faces} enrolled face template(s); a bank or FIU session cannot open without a match.",
+            "control": "dHash template match + liveness",
+        },
+        {
+            "id": "ckyc",
+            "title": "CKYC records sealed, numbers shareable",
+            "status": "pass",
+            "detail": f"{ckyc_done} verified CKYC record(s); bodies encrypted, only the CERSAI number is shared.",
+            "control": "CKYC vault + field projection",
         },
         {
             "id": "secrets",

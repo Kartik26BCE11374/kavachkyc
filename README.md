@@ -9,6 +9,8 @@ tokenised metadata to catch cross-bank laundering patterns that no single bank c
 - **Live app:** https://work-1-rwrkrnqwtcawcxrm.prod-runtime.all-hands.dev/ (port 12000)
 - **Backend:** FastAPI + SQLite · **Frontend:** React 18 + Vite + Tailwind 4
 - **Demo password for every account:** `demo1234`
+- **Privileged portals** (bank, FIU-IND) answer only allow-listed addresses and ask for a face check after
+  the password; an unlisted address can request access from the login screen and FIU-IND approves it.
 
 ---
 
@@ -177,6 +179,10 @@ Every alert records the `threshold_version` that produced it, so a regulator can
 | Stateless HMAC-SHA256 session tokens, 12 h TTL, role bound to portal | `deps.py`, `routers/auth.py` |
 | Password hashing with per-user salt (PBKDF2-style iterations) | `crypto.py` |
 | Login rate limiting + account lockout after 5 failures | `routers/auth.py` |
+| Network allow list: bank and FIU-IND answer only listed addresses / CIDRs | `access.py`, `deps.py` |
+| Access requests from an unlisted address, decided inside the FIU-IND portal | `routers/access.py`, `routers/admin.py` |
+| Face verification as a second factor on both privileged portals (64-bit dHash, on-device) | `face.py`, `routers/auth.py` |
+| Face freshness re-checked on every privileged request (8 h default) | `deps.py` |
 | Role guards on every route (`customer_only`, `bank_only`, `admin_only`) | `deps.py` |
 | Bank scoping: an officer can only ever read their own institution's rows | `routers/bank.py` |
 | Tamper-evident audit chain (each row hashes the previous hash) | `audit.py` |
@@ -188,6 +194,38 @@ Every alert records the `threshold_version` that produced it, so a regulator can
 
 The admin portal is served by a projection that never touches `vault_kyc`, and a leak check asserts that
 no raw identifier column can reach it.
+
+### 6.1 Two gates before a privileged session
+
+The customer portal stays open to any address. The bank and FIU-IND portals sit behind a perimeter that
+is enforced in `deps.py`, so a new privileged route cannot ship without it:
+
+1. **Address.** `access.allowed(ip, portal)` matches the caller against `ip_allowlist` (single addresses
+   and CIDR blocks, per portal). Loopback stays open for health checks; `KAVACH_ALLOW_LOOPBACK=0` closes
+   it. The first privileged sign-in from an unlisted address auto-enrols it as the owner workstation
+   (`KAVACH_IP_BOOTSTRAP=0` disables that), which is how the demo boots on your own machine.
+2. **Face.** A correct password on a privileged portal returns `stage: "face"` and a five-minute
+   challenge token — no session. The browser reduces three camera frames to a 9×8 grayscale grid, keeps
+   only the sign of each horizontal neighbour pair (a 64-bit dHash) and merges them by majority. Only the
+   16-hex-character template reaches the server, which compares it to the enrolled template by Hamming
+   distance (`KAVACH_FACE_MAX_DISTANCE`, default 12 of 64). The minted session carries `fv` and `fv_ip`;
+   `require_face` re-checks freshness on every request (`KAVACH_FACE_TTL`, default 2 h), and the header
+   badge counts down to expiry, turning amber in the last ten minutes.
+
+An address that is not listed is not a dead end: `POST /api/access/requests` records who is asking, from
+where, and why, and the FIU-IND officer approves or denies it at `/app/admin/access`. Approval writes an
+allow-list entry, and the pending flag rides on the `403` so the login screen can say "awaiting approval"
+instead of "denied".
+
+A face mismatch is a credential failure, not a soft signal: it counts against the same five-attempt
+lockout as a bad password, the response carries `attempts_left`, and the challenge endpoint itself refuses
+to mint new attempts once the identity is locked. The customer portal deliberately stays on password-only
+sign-in — the data subject is looking at their own masked record, and the face capture happens where
+identity actually has to be proven, in the CKYC submission.
+
+Both gates are visible from the other side too: the session badge in the header shows the face check and
+the source IP, the security posture endpoint reports the perimeter as a control, and every denial lands in
+the security stream as `ip.blocked` or `face.failed`.
 
 ---
 
@@ -214,19 +252,21 @@ backend/
     main.py            FastAPI app, router wiring, SPA hosting, startup seed/live threads
     db.py              SQLite schema + connection helpers
     crypto.py          tokenisation, hashing, vault encryption, password hashing
+    access.py          network allow list for the privileged portals, access requests
+    face.py            dHash enrolment, Hamming matching, liveness floor
     audit.py           hash-chained audit log (log / seal_chain / verify_chain)
     risk.py            eight AML rules, scoring, incremental rebuild, consent gate
     ai.py              isolation-forest scorer, explanations, narratives, grounded assistant
     live.py            in-process pub/sub event bus + transaction simulator
     security.py        security middleware, headers, request monitor
     seed.py            deterministic demo dataset (4 banks, 12 customers, ~300 txns)
-    deps.py            session parsing and role guards
-    routers/           auth, customer, bank, admin, live, ai, logs
+    deps.py            session parsing, face freshness and address guards
+    routers/           auth, access, ckyc, customer, bank, admin, live, ai, logs
 frontend/
   src/
-    pages/             Login, Logs, customer/*, bank/*, admin/*
-    components/        Shell, ui primitives, LiveTicker, Copilot
-    lib/               api client, auth + live contexts, hooks, formatters
+    pages/             Login, Logs, customer/*, bank/*, admin/* (incl. admin/Access)
+    components/        Shell, ui primitives, LiveTicker, Copilot, FaceCapture
+    lib/               api client, auth + live contexts, face hashing, hooks, formatters
 ```
 
 ---
@@ -273,14 +313,21 @@ exists; in dev mode the Vite server handles the UI instead.
 | `KAVACH_DB` | SQLite path (default `backend/kavach.db`) |
 | `KAVACH_PLATFORM_KEY` | Platform tokenisation/session key |
 | `KAVACH_DEMO_MODE` | `1` keeps the live simulator running (default on) |
+| `KAVACH_IP_BOOTSTRAP` | `0` stops the first privileged sign-in from auto-enrolling its address |
+| `KAVACH_ALLOW_LOOPBACK` | `0` removes the loopback exemption from the allow list |
+| `KAVACH_FACE_TTL` | Seconds a face check stays fresh (default `7200`, 2 h) |
+| `KAVACH_FACE_MAX_DISTANCE` | Hamming distance accepted on a 64-bit dHash (default `12`) |
+| `KAVACH_FACE_MIN_MOTION` | Liveness floor for the client motion score (default `1.5`) |
 | `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL` | Enable LLM phrasing for the assistant |
 
 ---
 
 ## 10. Demo walkthrough (5 minutes)
 
-1. **Sign in as `officer@hdfcbank.in`** (Bank tab) → Command centre. Note the live ticker at the top:
-   tokenised transactions are landing continuously.
+1. **Sign in as `officer@hdfcbank.in`** (Bank tab). The password buys you a face challenge, not a session:
+   the browser asks for a face sample and, on a machine without a camera, offers **Use demo template**.
+   The header then shows `Face verified · <your IP>`. Note the live ticker at the top: tokenised
+   transactions are landing continuously.
 2. Open **AML alerts → Review** on the `R-STRUCT` case. Read the evidence extract and the AI case
    summary, then **Hold** the account with a reason. Watch the enforcement log and the case history update.
 3. Go to **Live ingestion** and inject **"Structuring burst"** against any subject. Within seconds the
@@ -290,10 +337,14 @@ exists; in dev mode the Vite server handles the UI instead.
 5. Open **Risk thresholds**, apply the **aggressive** preset. The engine re-scores and the queue changes;
    the version history records who changed what.
 6. Open **FIU-IND RFI 12A**, generate a package for the case you held, open it, and download the JSON.
-7. Sign in as **`admin@fiu.gov.in`** (FIU-IND tab) → consortium scorecard, RFI ageing, and
-   **Security posture** (score, controls, headers, known gaps). Notice the portal cannot resolve a single
-   customer name.
-8. Sign in as **`priya.sharma@example.com`** (Customer tab) → masked KYC across three banks, the privacy
+7. Sign in as **`admin@fiu.gov.in`** (FIU-IND tab, face step again) → consortium scorecard, RFI ageing, and
+   **Security posture** (score, controls, headers, known gaps) — the perimeter control now reports the
+   allow list. Open **Network access** (`/app/admin/access`) to see the allow list and decide the pending
+   request. Notice the portal cannot resolve a single customer name.
+8. From a phone or another machine, open `/login` → Bank tab. The password is accepted but the login is
+   refused with `ip_blocked`; **Request access** files a ticket that shows up in the FIU-IND console.
+   Approve it and the same address signs in on the next attempt.
+9. Sign in as **`priya.sharma@example.com`** (Customer tab) → masked KYC across three banks, the privacy
    ledger showing 0 raw fields centrally, and consent toggles. Withdraw **cross-bank correlation**, then
    return to the bank portal and watch the consent-suppressed counter move.
 
@@ -316,8 +367,10 @@ exists; in dev mode the Vite server handles the UI instead.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/api/auth/login` | Portal-scoped login, returns a signed session token |
+| `POST` | `/api/auth/login` | Portal-scoped login; privileged portals answer with a face challenge |
+| `POST` | `/api/auth/face/enroll` · `/api/auth/face/verify` | dHash enrolment · matching, mints the session |
 | `GET` | `/api/auth/me` · `/api/auth/demo-accounts` | Session profile · demo credentials |
+| `GET` | `/api/access/me` · `/api/access/status` · `POST /api/access/requests` | Your address, its standing, access request |
 | `GET` | `/api/customer/overview` · `/consents` · `/activity` · `/export` | Customer views |
 | `POST` | `/api/customer/rekyc` · `/consents` | Re-KYC submission · consent toggle |
 | `GET` | `/api/bank/dashboard` · `/alerts` · `/alerts/{id}` · `/customers` | Officer views |
@@ -327,6 +380,8 @@ exists; in dev mode the Vite server handles the UI instead.
 | `GET/PUT` | `/api/bank/thresholds` · `POST /thresholds/preset` | Dynamic thresholds + re-score |
 | `GET/POST` | `/api/bank/rfis` · `/rfis/{id}` · `/rfis/{id}/submit` · `/download` | Section 12A packages |
 | `GET` | `/api/admin/overview` · `/banks` · `/rfis` · `/nur` · `/audit` | Oversight (no PII) |
+| `GET` | `/api/admin/access` | Allow list, access requests, your own address |
+| `POST` | `/api/admin/access/allowlist` · `/allowlist/{id}/revoke` · `/requests/{id}/{action}` | Perimeter management |
 | `POST` | `/api/admin/rfis/{id}/remind` | Audited reminder |
 | `GET` | `/api/ai/model` · `/scores` · `/alert/{id}` · `/macro` · `POST /chat` | AI layer |
 | `GET` | `/api/logs` · `/api/logs/verify` | Merged log console · chain verification |
@@ -361,6 +416,13 @@ exists; in dev mode the Vite server handles the UI instead.
   deployment would train offline and version the model alongside thresholds.
 - SSE tickets live 120 seconds and are not yet bound to a device fingerprint.
 - The live simulator runs in-process; production ingestion would come from the bank's switch.
+- The allow list is keyed on the address the proxy reports (`X-Forwarded-For`). Behind an untrusted edge
+  that header must be stripped, and production should pin the perimeter in the load balancer as well.
+- Face verification is a dHash comparison, not a certified liveness product: the motion score is asserted
+  by the client and recorded, which stops a printed photo but not a replayed video. The attempt lockout
+  and the 2 h freshness window bound the damage, but a real deployment would swap in an RBI-grade
+  liveness vendor behind the same `face.verify` interface, and the template would live in an HSM rather
+  than SQLite.
 
 ---
 
@@ -371,6 +433,8 @@ exists; in dev mode the Vite server handles the UI instead.
   later link.
 - **Isolation is enforced server-side**, not by hiding buttons: an admin session hitting `/api/bank/alerts`
   gets `403` and the denial lands in the security log.
+- **The perimeter is real**: replaying a valid bank session from an address that is not on the allow list
+  returns `403 ip_blocked`, and a password alone never mints a privileged session — the face step does.
 - **Consent is behavioural**: withdrawing cross-bank correlation changes what the engine can compute, and
   the suppressed count is visible to the bank.
 

@@ -212,6 +212,61 @@ CREATE TABLE IF NOT EXISTS live_state (
     value TEXT NOT NULL
 );
 
+-- Network perimeter: which addresses may open the privileged portals.
+CREATE TABLE IF NOT EXISTS ip_allowlist (
+    id INTEGER PRIMARY KEY,
+    cidr TEXT NOT NULL,
+    portal TEXT NOT NULL DEFAULT 'all',
+    label TEXT,
+    added_by TEXT,
+    added_at TEXT,
+    active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS access_requests (
+    id INTEGER PRIMARY KEY,
+    ip TEXT NOT NULL,
+    portal TEXT NOT NULL,
+    bank_code TEXT,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    reason TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT,
+    decided_by TEXT,
+    decided_at TEXT,
+    note TEXT
+);
+
+-- Face templates are 64-bit perceptual hashes: a match needs the live frame,
+-- the hash itself cannot be turned back into a picture.
+CREATE TABLE IF NOT EXISTS face_templates (
+    id INTEGER PRIMARY KEY,
+    subject_type TEXT NOT NULL,
+    subject_id INTEGER NOT NULL,
+    template TEXT NOT NULL,
+    algorithm TEXT NOT NULL DEFAULT 'dhash64',
+    enrolled_at TEXT,
+    last_verified_at TEXT,
+    verify_count INTEGER NOT NULL DEFAULT 0,
+    fail_count INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (subject_type, subject_id)
+);
+
+CREATE TABLE IF NOT EXISTS ckyc_records (
+    id INTEGER PRIMARY KEY,
+    customer_id INTEGER NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'draft',
+    ckyc_number TEXT,
+    steps TEXT NOT NULL DEFAULT '{}',
+    payload TEXT,
+    face_score REAL,
+    submitted_at TEXT,
+    verified_at TEXT,
+    updated_at TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_tx_customer ON transactions (customer_id);
 CREATE INDEX IF NOT EXISTS idx_tx_bank ON transactions (bank_id);
 CREATE INDEX IF NOT EXISTS idx_alert_bank ON alerts (bank_id);

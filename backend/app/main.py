@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -12,7 +12,7 @@ from . import audit
 from . import live
 from .db import DB_PATH, init_db
 from .security import SecurityMiddleware
-from .routers import admin, ai, auth, bank, customer, live as live_router, logs
+from .routers import access, admin, ai, auth, bank, ckyc, customer, live as live_router, logs
 
 DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 
@@ -41,6 +41,8 @@ app.add_middleware(
 )
 
 app.include_router(auth.router)
+app.include_router(access.router)
+app.include_router(ckyc.router)
 app.include_router(customer.router)
 app.include_router(bank.router)
 app.include_router(admin.router)
@@ -61,10 +63,13 @@ def health():
 
 if DIST.exists():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
+    ROOT = DIST.resolve()
 
     @app.get("/{full_path:path}")
     def spa(full_path: str):
-        candidate = DIST / full_path
-        if full_path and candidate.is_file():
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Unknown API route")
+        candidate = (ROOT / full_path).resolve()
+        if full_path and candidate.is_file() and candidate.is_relative_to(ROOT):
             return FileResponse(candidate)
-        return FileResponse(DIST / "index.html")
+        return FileResponse(ROOT / "index.html")

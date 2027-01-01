@@ -13,12 +13,27 @@ export interface User {
   bank_code?: string;
   bank_name?: string;
   title?: string;
+  fv?: number;
+  fv_ip?: string;
 }
+
+export interface FaceChallenge {
+  stage: "face";
+  challenge: string;
+  face: { enrolled: boolean; algorithm?: string; enrolled_at?: string; last_verified_at?: string };
+  user: User;
+  ip: string;
+}
+
+export type LoginResult =
+  | { kind: "session"; user: User }
+  | { kind: "face"; challenge: FaceChallenge };
 
 interface AuthCtx {
   user: User | null;
   ready: boolean;
-  login: (portal: Role, email: string, password: string) => Promise<User>;
+  login: (portal: Role, email: string, password: string) => Promise<LoginResult>;
+  completeFace: (challenge: FaceChallenge, template: string, motion: number) => Promise<User>;
   logout: () => void;
 }
 
@@ -51,9 +66,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("kavach:logout", onLogout);
   }, [load]);
 
-  const login = useCallback(async (portal: Role, email: string, password: string) => {
-    const res = await api<{ token: string; user: User }>("/api/auth/login", {
-      body: { email, password, portal },
+  const login = useCallback(async (portal: Role, email: string, password: string): Promise<LoginResult> => {
+    const res = await api<{ token?: string; user: User; stage?: string; challenge?: string; face?: any; ip?: string }>(
+      "/api/auth/login",
+      { body: { email, password, portal } }
+    );
+    if (res.stage === "face" && res.challenge) {
+      return {
+        kind: "face",
+        challenge: {
+          stage: "face",
+          challenge: res.challenge,
+          face: res.face || { enrolled: false },
+          user: res.user,
+          ip: res.ip || "",
+        },
+      };
+    }
+    setToken(res.token || null);
+    setUser(res.user);
+    return { kind: "session", user: res.user };
+  }, []);
+
+  const completeFace = useCallback(async (challenge: FaceChallenge, template: string, motion: number) => {
+    const path = challenge.face.enrolled ? "/api/auth/face/verify" : "/api/auth/face/enroll";
+    const res = await api<{ token: string; user: User }>(path, {
+      body: { challenge: challenge.challenge, template, motion },
     });
     setToken(res.token);
     setUser(res.user);
@@ -65,7 +103,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
   }, []);
 
-  const value = useMemo(() => ({ user, ready, login, logout }), [user, ready, login, logout]);
+  const value = useMemo(
+    () => ({ user, ready, login, completeFace, logout }),
+    [user, ready, login, completeFace, logout]
+  );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

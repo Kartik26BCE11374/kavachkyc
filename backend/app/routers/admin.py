@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from .. import audit
+from .. import access, audit, security
 from ..db import jloads, rows, session
 from ..deps import admin_only
 
@@ -99,6 +99,12 @@ def overview(user: dict = Depends(admin_only)):
         pii_columns = conn.execute(
             "SELECT COUNT(*) c FROM pragma_table_info('customers') WHERE name IN ('pan','mobile','address')"
         ).fetchone()["c"]
+        ckyc_verified = conn.execute(
+            "SELECT COUNT(*) c FROM ckyc_records WHERE status = 'verified'"
+        ).fetchone()["c"]
+        ckyc_pending = conn.execute(
+            "SELECT COUNT(*) c FROM ckyc_records WHERE status = 'in_review'"
+        ).fetchone()["c"]
 
     open_rfis = [r for r in rfis if r["status"] in ("open", "overdue")]
     overdue = [r for r in rfis if r["status"] == "overdue"]
@@ -135,6 +141,8 @@ def overview(user: dict = Depends(admin_only)):
             "customers_onboarded": customers,
             "txns_screened": tx_total["c"],
             "value_screened": tx_total["s"],
+            "ckyc_verified": ckyc_verified,
+            "ckyc_pending": ckyc_pending,
             "pii_fields_exposed": 0,
             "pii_check": pii_columns,
         },
@@ -220,3 +228,58 @@ def remind(rfi_id: int, body: RemindBody, user: dict = Depends(admin_only)):
     audit.log(user["email"], "admin", "rfi.remind", f"rfi:{rfi['ref']}",
               {"bank": rfi["code"], "note": body.note})
     return {"ok": True, "ref": rfi["ref"], "message": f"Reminder logged for {rfi['code']} on {rfi['ref']}"}
+
+
+# --------------------------------------------------------------------------
+# network perimeter: allow list + access requests
+# --------------------------------------------------------------------------
+
+
+class AllowBody(BaseModel):
+    cidr: str
+    portal: str = "all"
+    label: str | None = None
+
+
+class DecisionBody(BaseModel):
+    note: str = ""
+
+
+@router.get("/access")
+def access_console(request: Request, user: dict = Depends(admin_only)):
+    ip = security.client_ip(request)
+    return {
+        "ip": ip,
+        "entries": access.entries(active_only=False),
+        "requests": access.list_requests(),
+        "policy": access.policy(ip),
+    }
+
+
+@router.post("/access/allowlist")
+def allow(body: AllowBody, user: dict = Depends(admin_only)):
+    try:
+        entry = access.add_entry(body.cidr, body.portal, body.label, user["email"])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"entry": entry}
+
+
+@router.post("/access/allowlist/{entry_id}/revoke")
+def revoke(entry_id: int, user: dict = Depends(admin_only)):
+    try:
+        entry = access.revoke(entry_id, user["email"])
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {"revoked": entry}
+
+
+@router.post("/access/requests/{request_id}/{action}")
+def decide(request_id: int, action: str, body: DecisionBody, user: dict = Depends(admin_only)):
+    try:
+        rec = access.decide(request_id, action, user["email"], body.note)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"request": rec}

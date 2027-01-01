@@ -7,6 +7,7 @@ import { Spinner } from "./components/ui";
 import { CustomerOverview } from "./pages/customer/Overview";
 import { CustomerConsents } from "./pages/customer/Consents";
 import { CustomerActivity } from "./pages/customer/Activity";
+import { CustomerCkyc } from "./pages/customer/Ckyc";
 
 import { BankDashboard } from "./pages/bank/Dashboard";
 import { BankAlerts } from "./pages/bank/Alerts";
@@ -23,6 +24,7 @@ import { AdminRfi } from "./pages/admin/Rfi";
 import { AdminRegistry } from "./pages/admin/Registry";
 import { AdminAi } from "./pages/admin/Ai";
 import { AdminSecurity } from "./pages/admin/Security";
+import { AdminAccess } from "./pages/admin/Access";
 
 const HOME: Record<Role, string> = {
   customer: "/app/customer",
@@ -46,6 +48,7 @@ export default function App() {
       <Route path="/app/customer" element={<Guard portal="customer"><CustomerOverview /></Guard>} />
       <Route path="/app/customer/consents" element={<Guard portal="customer"><CustomerConsents /></Guard>} />
       <Route path="/app/customer/activity" element={<Guard portal="customer"><CustomerActivity /></Guard>} />
+      <Route path="/app/customer/ckyc" element={<Guard portal="customer"><CustomerCkyc /></Guard>} />
 
       <Route path="/app/bank" element={<Guard portal="bank"><BankDashboard /></Guard>} />
       <Route path="/app/bank/alerts" element={<Guard portal="bank"><BankAlerts /></Guard>} />
@@ -63,6 +66,7 @@ export default function App() {
       <Route path="/app/admin/ai" element={<Guard portal="admin"><AdminAi /></Guard>} />
       <Route path="/app/admin/logs" element={<Guard portal="admin"><LogsPage /></Guard>} />
       <Route path="/app/admin/security" element={<Guard portal="admin"><AdminSecurity /></Guard>} />
+      <Route path="/app/admin/access" element={<Guard portal="admin"><AdminAccess /></Guard>} />
 
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>

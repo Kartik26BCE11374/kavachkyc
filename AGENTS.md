@@ -36,17 +36,40 @@ curl -s -X POST localhost:12000/api/auth/login -H 'Content-Type: application/jso
 | Isolation-forest scorer, narratives, grounded assistant | `backend/app/ai.py` |
 | Pub/sub bus + transaction simulator | `backend/app/live.py` |
 | Security middleware, headers, traffic monitor | `backend/app/security.py` |
+| Network allow list + access requests (privileged portals) | `backend/app/access.py` |
+| Face templates: dHash enrolment, Hamming matching | `backend/app/face.py` |
+| Central CKYC record (submit → CERSAI number → verify) | `backend/app/ckyc.py` |
 | Deterministic demo dataset | `backend/app/seed.py` |
-| Session parsing + role guards | `backend/app/deps.py` |
-| HTTP layer | `backend/app/routers/{auth,customer,bank,admin,live,ai,logs}.py` |
+| Session parsing, face freshness + address guards | `backend/app/deps.py` |
+| HTTP layer | `backend/app/routers/{auth,access,ckyc,customer,bank,admin,live,ai,logs}.py` |
 
-Frontend: `src/App.tsx` (routes + role guards), `src/components/Shell.tsx` (nav per portal),
-`src/lib/{api,auth,hooks,format}.ts(x)`, pages under `src/pages/{customer,bank,admin}` plus `Logs.tsx`.
+Frontend: `src/App.tsx` (routes + role guards), `src/components/Shell.tsx` (nav per portal, session badge),
+`src/components/FaceCapture.tsx` (on-device dHash capture), `src/lib/{api,auth,face,hooks,format}.ts(x)`,
+pages under `src/pages/{customer,bank,admin}` plus `Logs.tsx`.
 
 ## Conventions and gotchas
 
 - **Never expose raw identifiers.** New endpoints must project tokens (`tok_…`) and masked labels
   (`XXXXXX821L`, `ra***@okl`) only. The admin portal must never join `vault_kyc`.
+- **Privileged routes inherit two gates.** `bank_only` / `admin_only` come from `deps.require()`, which runs
+  role → `require_face` (`fv` claim freshness) → `require_ip` (`access.allowed`). Never hand-roll a guard
+  for those portals or the perimeter silently disappears.
+- **Privileged logins are two-step.** `POST /api/auth/login` for `bank`/`admin` returns
+  `{"stage":"face","challenge":…}` and no session; the session is minted by `/api/auth/face/verify`
+  (or `/face/enroll` on first sign-in). Scripted checks must finish that step, and the face template for a
+  demo account is `demoHash(email)` from `frontend/src/lib/face.ts`.
+- **Face templates are hashes, never images.** Keep the client-side reduction (`lib/face.ts`) and the
+  16-hex validation in `face.py`; do not start accepting frames server-side.
+- **A failed face is a failed credential.** `face_verify` calls `security.note_failure(email)`, so five bad
+  frames lock the identity exactly like five bad passwords; `security.login_guard` also runs inside
+  `_open_challenge`. Face freshness defaults to 2 h (`KAVACH_FACE_TTL`) and `lib/face.ts` mirrors that
+  number for the badge countdown — change both together.
+- **The customer portal is password-only by design.** Face capture belongs to privileged sign-in and to the
+  CKYC submission, not to the subject's own masked view.
+- **The allow list keys on the proxy-reported address.** `security.client_ip` reads the first
+  `X-Forwarded-For` hop; tests should set that header instead of trying to bind a real interface.
+- **Reseeding clears the allow list and face templates.** The first privileged sign-in after a reseed
+  re-enrols the caller's address as `system:bootstrap`, so local demos keep working.
 - **Bank scoping is mandatory.** Officer routes filter by `user["bank_id"]`; do not trust client input.
 - **Audit everything mutating.** Use `audit.log(...)`; rows with empty hashes are sealed by `seal_chain()`.
 - **Consent gate.** Cross-bank rules must skip subjects without `cross_bank_risk_scoring` consent and

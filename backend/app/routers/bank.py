@@ -147,8 +147,11 @@ def customers(user: dict = Depends(bank_only)):
     with session() as conn:
         items = rows(
             conn.execute(
-                "SELECT c.id, c.display_name, c.token, c.pan_masked, v.kyc_status, v.risk_band, v.account_masked "
-                "FROM vault_kyc v JOIN customers c ON c.id = v.customer_id WHERE v.bank_id = ? ORDER BY c.display_name",
+                "SELECT c.id, c.display_name, c.token, c.pan_masked, v.kyc_status, v.risk_band, v.account_masked, "
+                "k.status AS ckyc_status, k.ckyc_number "
+                "FROM vault_kyc v JOIN customers c ON c.id = v.customer_id "
+                "LEFT JOIN ckyc_records k ON k.customer_id = c.id "
+                "WHERE v.bank_id = ? ORDER BY c.display_name",
                 (user["bank_id"],),
             )
         )

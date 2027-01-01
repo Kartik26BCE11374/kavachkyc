@@ -1,6 +1,6 @@
 const TOKEN_KEY = "kavach.session";
 
-export type ApiError = Error & { status: number };
+export type ApiError = Error & { status: number; code?: string; payload?: any };
 
 export function getToken(): string | null {
   try {
@@ -34,16 +34,26 @@ export async function api<T = any>(
     signal: options.signal,
   });
 
-  if (res.status === 401) {
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  const detail = data?.detail;
+
+  const code = String(detail?.code || "");
+  const lostSession =
+    (res.status === 401 && !code.startsWith("face")) ||
+    (res.status === 403 && ["face_required", "face_expired", "ip_blocked"].includes(code));
+  if (lostSession) {
     setToken(null);
     window.dispatchEvent(new Event("kavach:logout"));
   }
 
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
-    const err = new Error(data?.detail || `Request failed (${res.status})`) as ApiError;
+    const message =
+      typeof detail === "string" ? detail : detail?.message || `Request failed (${res.status})`;
+    const err = new Error(message) as ApiError;
     err.status = res.status;
+    err.code = detail?.code;
+    err.payload = detail;
     throw err;
   }
   return data as T;

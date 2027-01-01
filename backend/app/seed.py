@@ -433,6 +433,7 @@ def _work_queue() -> None:
                         ),
                     )
     seal_chain()
+    _seed_perimeter_and_ckyc()
     log("system", "system", "seed.complete", "platform", {"note": "demo dataset loaded"})
     _seed_security_events()
 
@@ -454,6 +455,60 @@ def _seed_security_events() -> None:
                 "INSERT INTO security_events (at, kind, severity, actor, ip, detail) VALUES (?,?,?,?,?,?)",
                 (_iso(NOW - timedelta(hours=30 - i * 3)), kind, sev, actor, ip,
                  json.dumps(detail) if detail else None),
+            )
+
+
+def _seed_perimeter_and_ckyc() -> None:
+    """Allow-list baseline + one CKYC record so the consortium views are not empty."""
+    from . import crypto
+
+    now = _iso(NOW)
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO ip_allowlist (cidr, portal, label, added_by, added_at, active) VALUES (?,?,?,?,?,1)",
+            ("127.0.0.1/32", "all", "Server loopback (ops, health checks)", "system:seed", now),
+        )
+
+        # Rahul Verma already holds a CERSAI number: this is what "CKYC once, KYC everywhere" looks like.
+        rahul = conn.execute("SELECT id, token FROM customers WHERE email = ?", ("rahul.verma@example.com",)).fetchone()
+        if rahul:
+            payload = {
+                "personal": {
+                    "full_name": "Rahul Verma", "dob": "1989-04-17", "gender": "M",
+                    "father_name": "Suresh Verma", "mother_name": "Kavita Verma",
+                    "marital_status": "married", "occupation": "salaried", "income_band": "10-25L",
+                    "pep": False, "tax_residency": "IN",
+                },
+                "address": {
+                    "line1": "14-B, Sunrise Residency", "line2": "Andheri East", "city": "Mumbai",
+                    "state": "Maharashtra", "pin": "400069", "proof_type": "aadhaar",
+                    "same_as_permanent": True,
+                },
+                "documents": {
+                    "pan_token": crypto.tokenize("BQRPV7712K", "pan"),
+                    "pan_masked": crypto.mask_pan("BQRPV7712K"),
+                    "aadhaar_masked": "XXXX XXXX 4417",
+                    "address_proof_ref": "AADHAAR-EOK-4417",
+                    "consent_ckyc": True,
+                    "consent_aadhaar": True,
+                },
+                "face": {"similarity": 0.97, "liveness": 4.1, "verified_at": now, "mode": "enrol"},
+            }
+            conn.execute(
+                "INSERT INTO ckyc_records (customer_id, status, ckyc_number, steps, payload, face_score, "
+                "submitted_at, verified_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    rahul["id"], "verified", "4001" + "".join(c for c in crypto.sha256_hex(rahul["token"]) if c.isdigit())[:10],
+                    json.dumps({s: True for s in ("personal", "address", "documents", "face")}),
+                    crypto.encrypt_vault("CKYC", payload), 0.97,
+                    _iso(NOW - timedelta(days=21)), _iso(NOW - timedelta(days=20)), now,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO face_templates (subject_type, subject_id, template, algorithm, enrolled_at, "
+                "last_verified_at, verify_count, fail_count, active) VALUES ('customer', ?, ?, 'dhash64', ?, ?, 3, 0, 1) "
+                "ON CONFLICT(subject_type, subject_id) DO NOTHING",
+                (rahul["id"], "8f1c3a5d7e9b2046", _iso(NOW - timedelta(days=21)), now),
             )
 
 
