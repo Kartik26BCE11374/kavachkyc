@@ -7,9 +7,10 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import access, audit, crypto, face, security
+from .. import access, audit, crypto, face, sample, security
 from ..db import rows, session
 from ..deps import current_user
+from ..risk import rebuild_alerts
 
 FACE_CHALLENGE_TTL = 300
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$", re.IGNORECASE)
@@ -75,7 +76,11 @@ def register(body: RegisterBody, request: Request):
         raise HTTPException(status_code=400, detail="PAN should look like ABCDE1234F")
 
     now = datetime.utcnow().isoformat(timespec="seconds")
+    pan_token = crypto.tokenize(pan, "pan")
+    mobile_token = crypto.tokenize(mobile, "mobile")
     with session() as conn:
+        # Credentials are the person, not the row: the same email, PAN or mobile can only
+        # ever back one customer account, whatever casing or spacing was typed.
         if conn.execute("SELECT 1 FROM customers WHERE lower(email) = ?", (email,)).fetchone():
             raise HTTPException(status_code=409, detail="An account already exists for this email — sign in instead")
         staff = conn.execute(
@@ -84,11 +89,19 @@ def register(body: RegisterBody, request: Request):
         ).fetchone()
         if staff:
             raise HTTPException(status_code=409, detail="This email belongs to a bank or FIU-IND account")
+        if conn.execute("SELECT 1 FROM customers WHERE pan_token = ?", (pan_token,)).fetchone():
+            raise HTTPException(
+                status_code=409, detail="This PAN is already registered — sign in, or link the new bank from your portal"
+            )
+        if conn.execute("SELECT 1 FROM customers WHERE mobile_token = ?", (mobile_token,)).fetchone():
+            raise HTTPException(
+                status_code=409, detail="This mobile number is already registered — sign in instead"
+            )
 
         token = crypto.tokenize(email, "customer")
         cur = conn.execute(
             "INSERT INTO customers (token, display_name, pan_masked, mobile_masked, email_masked, email, "
-            "city, onboarded_at, password_hash) VALUES (?,?,?,?,?,?,?,?,?)",
+            "city, onboarded_at, password_hash, pan_token, mobile_token) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (
                 token,
                 name,
@@ -99,6 +112,8 @@ def register(body: RegisterBody, request: Request):
                 city,
                 now,
                 crypto.hash_password(body.password),
+                pan_token,
+                mobile_token,
             ),
         )
         customer_id = cur.lastrowid
@@ -107,6 +122,17 @@ def register(body: RegisterBody, request: Request):
                 "INSERT INTO consents (customer_id, purpose, granted, updated_at) VALUES (?,?,?,?)",
                 (customer_id, purpose, granted, now),
             )
+        # A brand-new sign-up should land in a console that already has a story: two linked
+        # banks, seven weeks of ordinary activity, and the consortium's two dummy mules.
+        ingested = sample.ingest_for_customer(
+            conn,
+            {"id": customer_id, "name": name, "email": email, "pan": pan,
+             "mobile": mobile, "city": city},
+        )
+        mules_created = sample.ensure_mule_dummies(conn)
+
+    if ingested["transactions"] or mules_created:
+        rebuild_alerts()
 
     security.note_registration(ip)
     claims = {"role": "customer", "sub": customer_id, "name": name, "token": token, "email": email}
@@ -120,6 +146,7 @@ def register(body: RegisterBody, request: Request):
         "face": face.status("customer", customer_id),
         "user": claims,
         "ip": ip,
+        "sample": ingested,
     }
 
 
@@ -134,22 +161,6 @@ def login(body: LoginBody, request: Request):
     if not allowed:
         raise HTTPException(status_code=429, detail=reason)
 
-    if body.portal in access.PRIVILEGED:
-        access.bootstrap_owner(ip)
-        ip_ok, ip_reason = access.allowed(ip, body.portal)
-        if not ip_ok:
-            security.record_event("ip.blocked", "high", email, ip, {"portal": body.portal, "stage": "login"})
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "code": "ip_blocked",
-                    "message": "This address is not on the portal allow list",
-                    "ip": ip,
-                    "portal": body.portal,
-                    "reason": ip_reason,
-                    "pending": bool(access.pending_for(ip)),
-                },
-            )
     with session() as conn:
         if body.portal == "customer":
             rec = conn.execute("SELECT * FROM customers WHERE lower(email) = ?", (email,)).fetchone()
@@ -235,16 +246,6 @@ def _open_challenge(body: FaceBody, request: Request) -> tuple[dict, str]:
     if role not in ("customer", *access.PRIVILEGED):
         raise HTTPException(status_code=403, detail="Unknown portal for face verification")
     ip = security.client_ip(request)
-    if role in access.PRIVILEGED:
-        access.bootstrap_owner(ip)
-        ip_ok, reason = access.allowed(ip, role)
-        if not ip_ok:
-            raise HTTPException(
-                status_code=403,
-                detail={"code": "ip_blocked", "message": "This address is not on the portal allow list",
-                        "ip": ip, "portal": role, "reason": reason,
-                        "pending": bool(access.pending_for(ip))},
-            )
     # Enforce the window without spending a second slot — this is the same sign-in attempt.
     allowed, message = security.login_guard(ip, claims["email"], consume=False)
     if not allowed:

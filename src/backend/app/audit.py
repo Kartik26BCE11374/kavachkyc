@@ -20,17 +20,31 @@ def _digest(prev: str, at: str, actor: str, role: str, action: str, entity: str,
     return hashlib.sha256(material.encode()).hexdigest()
 
 
-def log(actor: str, role: str, action: str, entity: str, detail: dict | str | None = None) -> None:
+def log(actor: str, role: str, action: str, entity: str, detail: dict | str | None = None,
+        conn=None) -> None:
+    """Append one entry.
+
+    ``conn`` lets a caller already holding a write transaction append without opening a
+    second connection — SQLite would block that second write until the first commits.
+    """
     detail_text = json.dumps(detail, sort_keys=True) if isinstance(detail, dict) else (detail or "")
     at = datetime.utcnow().isoformat(timespec="seconds")
-    with session() as conn:
-        last = conn.execute("SELECT hash FROM audit_log ORDER BY id DESC LIMIT 1").fetchone()
-        prev = last["hash"] if last and last["hash"] else GENESIS
-        conn.execute(
-            "INSERT INTO audit_log (at, actor, role, action, entity, detail, prev_hash, hash) "
-            "VALUES (?,?,?,?,?,?,?,?)",
-            (at, actor, role, action, entity, detail_text, prev, _digest(prev, at, actor, role, action, entity, detail_text)),
-        )
+    if conn is not None:
+        _append(conn, at, actor, role, action, entity, detail_text)
+        return
+    with session() as own:
+        _append(own, at, actor, role, action, entity, detail_text)
+
+
+def _append(conn, at: str, actor: str, role: str, action: str, entity: str, detail_text: str) -> None:
+    last = conn.execute("SELECT hash FROM audit_log ORDER BY id DESC LIMIT 1").fetchone()
+    prev = last["hash"] if last and last["hash"] else GENESIS
+    conn.execute(
+        "INSERT INTO audit_log (at, actor, role, action, entity, detail, prev_hash, hash) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (at, actor, role, action, entity, detail_text, prev,
+         _digest(prev, at, actor, role, action, entity, detail_text)),
+    )
 
 
 def seal_chain() -> None:

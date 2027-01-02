@@ -19,9 +19,6 @@ sys.path.insert(0, str(BACKEND))
 
 _TMP_DB = Path(tempfile.mkdtemp(prefix="kavach-test-")) / "kavach-test.db"
 os.environ["KAVACH_DB"] = str(_TMP_DB)
-# Bootstrap would let the first caller own the perimeter, which makes the
-# "unlisted address is refused" test depend on ordering instead of intent.
-os.environ["KAVACH_IP_BOOTSTRAP"] = "0"
 
 
 @pytest.fixture(scope="session")

@@ -32,7 +32,11 @@ CREATE TABLE IF NOT EXISTS customers (
     email TEXT NOT NULL,
     city TEXT,
     onboarded_at TEXT,
-    password_hash TEXT NOT NULL
+    password_hash TEXT NOT NULL,
+    pan_token TEXT,
+    mobile_token TEXT,
+    is_dummy INTEGER NOT NULL DEFAULT 0,
+    is_mule INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS officers (
@@ -212,32 +216,6 @@ CREATE TABLE IF NOT EXISTS live_state (
     value TEXT NOT NULL
 );
 
--- Network perimeter: which addresses may open the privileged portals.
-CREATE TABLE IF NOT EXISTS ip_allowlist (
-    id INTEGER PRIMARY KEY,
-    cidr TEXT NOT NULL,
-    portal TEXT NOT NULL DEFAULT 'all',
-    label TEXT,
-    added_by TEXT,
-    added_at TEXT,
-    active INTEGER NOT NULL DEFAULT 1
-);
-
-CREATE TABLE IF NOT EXISTS access_requests (
-    id INTEGER PRIMARY KEY,
-    ip TEXT NOT NULL,
-    portal TEXT NOT NULL,
-    bank_code TEXT,
-    name TEXT NOT NULL,
-    email TEXT NOT NULL,
-    reason TEXT,
-    status TEXT NOT NULL DEFAULT 'pending',
-    created_at TEXT,
-    decided_by TEXT,
-    decided_at TEXT,
-    note TEXT
-);
-
 -- Face templates are 64-bit perceptual hashes: a match needs the live frame,
 -- the hash itself cannot be turned back into a picture.
 CREATE TABLE IF NOT EXISTS face_templates (
@@ -267,7 +245,23 @@ CREATE TABLE IF NOT EXISTS ckyc_records (
     updated_at TEXT
 );
 
+-- Per-account transaction limits. The bank-level thresholds in ``banks.thresholds`` decide
+-- when the engine shouts; these decide when a single account has spent its rope.
+CREATE TABLE IF NOT EXISTS account_limits (
+    id INTEGER PRIMARY KEY,
+    bank_id INTEGER NOT NULL,
+    customer_id INTEGER NOT NULL,
+    daily_limit REAL NOT NULL,
+    monthly_limit REAL NOT NULL,
+    single_txn_limit REAL NOT NULL,
+    velocity_cap INTEGER NOT NULL,
+    auto_hold INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT,
+    UNIQUE (bank_id, customer_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_tx_customer ON transactions (customer_id);
+CREATE INDEX IF NOT EXISTS idx_limits_bank ON account_limits (bank_id);
 CREATE INDEX IF NOT EXISTS idx_tx_bank ON transactions (bank_id);
 CREATE INDEX IF NOT EXISTS idx_alert_bank ON alerts (bank_id);
 CREATE INDEX IF NOT EXISTS idx_sec_at ON security_events (at);
@@ -292,9 +286,38 @@ def session():
         conn.close()
 
 
+# Columns added after the first release. CREATE TABLE IF NOT EXISTS does not touch an
+# existing table, so a live database is brought forward here instead of being wiped.
+_ADDED_COLUMNS = {
+    "customers": {
+        "pan_token": "TEXT",
+        "mobile_token": "TEXT",
+        "is_dummy": "INTEGER NOT NULL DEFAULT 0",
+        "is_mule": "INTEGER NOT NULL DEFAULT 0",
+    },
+}
+
+# Surfaces that no longer exist. Dropping them keeps an old file from carrying dead tables.
+_DROPPED_TABLES = (
+    "DROP TABLE IF EXISTS ip_allowlist",
+    "DROP TABLE IF EXISTS access_requests",
+)
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    for table, columns in _ADDED_COLUMNS.items():
+        present = {r["name"] for r in conn.execute("SELECT name FROM pragma_table_info(?)", (table,))}
+        for name, ddl in columns.items():
+            if name not in present:
+                conn.execute("ALTER TABLE " + table + " ADD COLUMN " + name + " " + ddl)
+    for statement in _DROPPED_TABLES:
+        conn.execute(statement)
+
+
 def init_db() -> None:
     with session() as conn:
         conn.executescript(SCHEMA)
+        _migrate(conn)
 
 
 def rows(cursor) -> list[dict]:

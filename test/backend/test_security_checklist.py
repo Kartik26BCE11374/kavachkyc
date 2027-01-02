@@ -16,18 +16,8 @@ IP = {"X-Forwarded-For": "127.0.0.1"}
 DEMO_PASSWORD = "demo1234"
 
 
-def _allow(cidr: str = "127.0.0.1", portal: str = "all") -> None:
-    from app import access
-
-    try:
-        access.add_entry(cidr, portal, "security suite", "test:suite")
-    except ValueError:
-        pass  # already allow-listed by an earlier test in this session
-
-
 def _session(client, email: str, portal: str, template_for: str) -> dict:
     """Walk the full two-stage sign-in and return the session headers."""
-    _allow()
     stage = client.post(
         "/api/auth/login",
         json={"email": email, "password": DEMO_PASSWORD, "portal": portal},
@@ -239,7 +229,6 @@ def test_7_record_content_cannot_reprogram_the_copilot(client, bank_headers):
 # 8. Session hijacking
 # --------------------------------------------------------------------------- #
 def test_8_a_session_is_bound_to_the_network_that_passed_the_face_check(client, bank_headers):
-    _allow("198.51.100.0/24")  # idempotent: the perimeter suite may have added it already
     res = client.get("/api/bank/dashboard", headers={**bank_headers, "X-Forwarded-For": "198.51.100.7"})
     assert res.status_code == 403
     assert res.json()["detail"]["code"] == "session_ip_changed"
@@ -255,7 +244,6 @@ def test_8_a_nat_rebind_inside_the_same_network_does_not_log_the_officer_out(cli
 
     assert access.net_key("10.1.1.58") == access.net_key("10.1.1.186") == "10.1.1.0/24"
     assert access.net_key("203.0.113.9") != access.net_key("10.1.1.58")
-    _allow("127.0.0.0/24")
     res = client.get("/api/bank/dashboard", headers={**bank_headers, "X-Forwarded-For": "127.0.0.99"})
     assert res.status_code == 200
 
@@ -498,13 +486,12 @@ def test_17_a_customer_token_cannot_reach_privileged_portals(client, customer_he
 
 
 def test_17_a_bank_token_cannot_reach_the_oversight_portal(client, bank_headers):
-    for path in ("/api/admin/overview", "/api/admin/access", "/api/security/posture", "/api/ai/macro"):
+    for path in ("/api/admin/overview", "/api/admin/rfis", "/api/security/posture", "/api/ai/macro"):
         res = client.get(path, headers={**bank_headers, **IP})
         assert res.status_code == 403, path
 
 
 def test_17_escalating_portal_at_login_does_not_change_the_role(client):
-    _allow()
     stage = client.post(
         "/api/auth/login",
         json={"email": "priya.sharma@example.com", "password": DEMO_PASSWORD, "portal": "admin"},
@@ -517,7 +504,6 @@ def test_17_escalating_portal_at_login_does_not_change_the_role(client):
 # 18. Authentication bypass
 # --------------------------------------------------------------------------- #
 def test_18_the_password_stage_alone_never_opens_a_session(client):
-    _allow()
     res = client.post(
         "/api/auth/login",
         json={"email": "officer@hdfcbank.in", "password": DEMO_PASSWORD, "portal": "bank"},
@@ -531,7 +517,6 @@ def test_18_the_password_stage_alone_never_opens_a_session(client):
 
 
 def test_18_face_step_requires_a_liveness_measurement(client):
-    _allow()
     from app.face import demo_template
 
     stage = client.post(
@@ -554,7 +539,6 @@ def test_18_face_step_requires_a_liveness_measurement(client):
 
 
 def test_18_a_forged_or_expired_challenge_is_refused(client):
-    _allow()
     from app import crypto
     from app.face import demo_template
 
@@ -660,7 +644,6 @@ def test_22_registration_always_creates_a_customer(client):
 
 
 def test_22_role_only_comes_from_the_staff_tables(client):
-    _allow()
     res = client.post(
         "/api/auth/login",
         json={"email": "admin@fiu.gov.in", "password": DEMO_PASSWORD, "portal": "bank"},

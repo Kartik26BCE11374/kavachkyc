@@ -45,6 +45,9 @@ KavachKYC resolves the tension: **correlation on tokens, custody at the bank, ov
 **Bank / Principal Officer portal**
 
 - Live AML alert queue from eight detection typologies, ranked by blended risk score.
+- Mule-account detection: fan-in, pass-through ratio, velocity and registry links scored per account,
+  with the evidence behind each verdict and a one-click hold.
+- Per-account thresholds (daily, monthly, single transaction, velocity) with today's usage against them.
 - Dynamic risk thresholds per bank, versioned on every change.
 - Remittance metadata screening (corridor, purpose, counterparty) for cross-border flows.
 - Negative UPI Registry screening with Hold / Block enforcement actions.
@@ -59,8 +62,11 @@ KavachKYC resolves the tension: **correlation on tokens, custody at the bank, ov
 
 **Platform**
 
-- Two-gate privileged sign-in: network allow list, then a face check no portal can skip.
+- Two-gate privileged sign-in: a face check no portal can skip, then a session pinned to the network
+  that passed it — a stolen token cannot be replayed from elsewhere.
 - Customer self-registration with mandatory face enrolment — no session exists before a face is enrolled.
+- A new registration instantly seeds realistic sample activity plus exactly two demo mule accounts, so the
+  bank console has something to detect from the first sign-in.
 - Hash-chained audit log with live chain verification, plus a live transaction stream over SSE.
 
 ---
@@ -94,7 +100,7 @@ flowchart TB
     end
 
     subgraph Back["backend service · FastAPI :8000"]
-        Perimeter["Perimeter<br/>allow list · access requests"]
+        Bind["Session binding<br/>face step · network pin"]
         Auth["Auth<br/>password → face challenge → session"]
         Risk["Detection engine<br/>8 rules on tokens"]
         AI["AI scorer + narratives"]
@@ -108,7 +114,7 @@ flowchart TB
 
     UI -->|HTTPS| Static
     UI -->|/api| Proxy
-    Proxy --> Perimeter --> Auth
+    Proxy --> Bind --> Auth
     Auth --> Risk --> AI
     Risk --> Tokens
     Auth --> Vault
@@ -120,8 +126,8 @@ flowchart TB
 | Part | What it does |
 |---|---|
 | **front service** (`src/frontend`, `docker/frontend.Dockerfile`) | Serves the built SPA and proxies `/api` to the backend, so the browser talks to one origin and the client IP survives as `X-Forwarded-For`. |
-| **backend service** (`src/backend`, `docker/backend.Dockerfile`) | FastAPI app: perimeter, auth, AML rules, AI scoring, audit chain, SSE live stream. Seeds a deterministic demo dataset on first boot. |
-| **Perimeter** (`src/backend/app/access.py`) | Allow list keyed by CIDR and portal, plus a request queue an unlisted officer can use to ask FIU-IND for entry. |
+| **backend service** (`src/backend`, `docker/backend.Dockerfile`) | FastAPI app: session binding, auth, AML rules, AI scoring, audit chain, SSE live stream. Seeds a deterministic demo dataset on first boot. |
+| **Session binding** (`src/backend/app/access.py`) | No address allow list — the portals answer from anywhere. Authenticity rests on the face step plus a session pinned to the /24 that passed it, re-checked on every privileged request. |
 | **Auth** (`src/backend/app/routers/auth.py`, `face.py`) | A password never mints a session: every portal steps up to a face challenge, then a short-lived session carrying a face-freshness claim. |
 | **Tokenisation** (`src/backend/app/crypto.py`) | `HMAC-SHA256(value, platform_key)` → namespaced `tok_…`, plus masked labels such as `XXXXXX821L`. |
 | **Vaults** (`src/backend/app/crypto.py`) | Raw KYC is encrypted with a keystream derived from the *bank's* key and stored as an opaque blob, so the platform cannot decrypt it. |
@@ -298,7 +304,7 @@ for that bank only. Scores are blended with the AI percentile before ranking.
 
 | Control | Where |
 |---|---|
-| Two-gate privileged sign-in (allow list, then face) | `src/backend/app/access.py`, `routers/auth.py` |
+| Two-gate privileged sign-in (face, then a session bound to that network) | `src/backend/app/access.py`, `routers/auth.py` |
 | Face enrolment required before a new customer gets a session | `routers/auth.py` |
 | Liveness measurement required — a still photo cannot enrol or verify | `src/frontend/src/lib/face.ts`, `app/face.py` |
 | Session carries face-freshness plus the network that passed it; both re-checked per request | `app/deps.py`, `app/access.py` |
@@ -306,7 +312,7 @@ for that bank only. Scores are blended with the AI percentile before ranking.
 | Sliding-window login throttle, per-identity lockout, per-route throttles | `app/security.py` |
 | CSP, frame denial, nosniff, referrer policy, body-size cap | `app/security.py`, `docker/frontend.Dockerfile` |
 | Hash-chained audit log with live verification | `app/audit.py` |
-| Allow list changes audited and versioned | `routers/admin.py` |
+| Privileged actions audited with actor, IP and reason | `app/audit.py`, `routers/admin.py` |
 
 ### 11.2 The 24-point checklist
 
@@ -345,8 +351,8 @@ Every row states the finding, the fix and the test that keeps it fixed. Tests li
 1. Set `KAVACH_DEMO_MODE=0`. The known demo password, the demo directory endpoint and the
    demo token keys all switch off; the app refuses to start without `KAVACH_PLATFORM_KEY`.
 2. Set `KAVACH_PLATFORM_KEY`, `KAVACH_BANK_KEY_SEED` and rotate any existing data.
-3. Set `KAVACH_ALLOW_LOOPBACK=0` and `KAVACH_IP_BOOTSTRAP=0`, then seed the allow list from
-   the oversight portal.
+3. Bind sessions to the client address at the edge (terminate the proxy yourself) so the network
+   pin in `app/access.py` cannot be spoofed with `X-Forwarded-For`.
 4. Remove the seeded identities: `DELETE FROM admins WHERE email='admin@fiu.gov.in';` and the
    matching `officers`/`customers` rows.
 5. Terminate TLS in front of the app and keep `KAVACH_ALLOWED_ORIGINS` empty unless another
@@ -377,8 +383,8 @@ Every row states the finding, the fix and the test that keeps it fixed. Tests li
 | `GET /api/customer/overview` | Masked KYC status, consents, footprint |
 | `GET /api/bank/dashboard`, `/api/bank/alerts` | Officer console data |
 | `POST /api/bank/registry/action` | Hold or block a VPA |
+| `GET /api/bank/mules`, `/api/bank/account-limits` | Mule-account verdicts and per-account limit usage |
 | `GET /api/admin/overview`, `/api/admin/rfis` | Tokenised oversight projections |
-| `POST /api/access/requests` | Ask FIU-IND to allow-list your address |
 | `GET /api/live/stream` | SSE live transaction and alert feed |
 | `GET /api/health` | Service, audit chain and stream health |
 
@@ -388,7 +394,7 @@ Every row states the finding, the fix and the test that keeps it fixed. Tests li
 
 - SQLite and in-process scheduling are deliberate: this is a demo, not a production core-banking system.
 - The face step uses a 64-bit dHash, not a certified liveness or face-matching SDK.
-- The allow list trusts `X-Forwarded-For` so the demo works behind a proxy; production would pin the
-  header at the edge and verify the proxy chain.
+- Session binding reads the client address from `X-Forwarded-For` because the demo runs behind the
+  platform proxy; production would pin that header at the edge and verify the proxy chain.
 - AI narratives are template-grounded; an external LLM only rephrases them.
 - Amounts in the seeded dataset are synthetic.

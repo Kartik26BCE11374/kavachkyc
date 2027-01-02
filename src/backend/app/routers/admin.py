@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from .. import access, audit, security
+from .. import audit, security
 from ..db import jloads, rows, session
 from ..deps import admin_only
 
@@ -230,56 +230,3 @@ def remind(rfi_id: int, body: RemindBody, user: dict = Depends(admin_only)):
     return {"ok": True, "ref": rfi["ref"], "message": f"Reminder logged for {rfi['code']} on {rfi['ref']}"}
 
 
-# --------------------------------------------------------------------------
-# network perimeter: allow list + access requests
-# --------------------------------------------------------------------------
-
-
-class AllowBody(BaseModel):
-    cidr: str
-    portal: str = "all"
-    label: str | None = None
-
-
-class DecisionBody(BaseModel):
-    note: str = ""
-
-
-@router.get("/access")
-def access_console(request: Request, user: dict = Depends(admin_only)):
-    ip = security.client_ip(request)
-    return {
-        "ip": ip,
-        "entries": access.entries(active_only=False),
-        "requests": access.list_requests(),
-        "policy": access.policy(ip),
-    }
-
-
-@router.post("/access/allowlist")
-def allow(body: AllowBody, user: dict = Depends(admin_only)):
-    try:
-        entry = access.add_entry(body.cidr, body.portal, body.label, user["email"])
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    return {"entry": entry}
-
-
-@router.post("/access/allowlist/{entry_id}/revoke")
-def revoke(entry_id: int, user: dict = Depends(admin_only)):
-    try:
-        entry = access.revoke(entry_id, user["email"])
-    except LookupError as exc:
-        raise HTTPException(404, str(exc)) from exc
-    return {"revoked": entry}
-
-
-@router.post("/access/requests/{request_id}/{action}")
-def decide(request_id: int, action: str, body: DecisionBody, user: dict = Depends(admin_only)):
-    try:
-        rec = access.decide(request_id, action, user["email"], body.note)
-    except LookupError as exc:
-        raise HTTPException(404, str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    return {"request": rec}

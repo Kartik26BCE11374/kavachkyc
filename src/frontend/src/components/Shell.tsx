@@ -15,7 +15,6 @@ import {
   ListChecks,
   LogOut,
   Menu,
-  Network,
   Radio,
   ScanFace,
   ScrollText,
@@ -24,6 +23,7 @@ import {
   Sliders,
   Sparkles,
   UserRound,
+  UserSearch,
   X,
 } from "lucide-react";
 import { useAuth, useLive } from "../lib/auth";
@@ -73,6 +73,7 @@ export function navFor(portal: "customer" | "bank" | "admin"): NavItem[] {
       { to: "/app/bank", label: "Command centre", icon: <Gauge size={16} />, end: true },
       { to: "/app/bank/alerts", label: "AML alerts", icon: <AlertTriangle size={16} /> },
       { to: "/app/bank/live", label: "Live ingestion", icon: <Radio size={16} /> },
+      { to: "/app/bank/mules", label: "Mule detection", icon: <UserSearch size={16} /> },
       { to: "/app/bank/registry", label: "Negative UPI registry", icon: <ListChecks size={16} /> },
       { to: "/app/bank/remittances", label: "Remittance screening", icon: <Landmark size={16} /> },
       { to: "/app/bank/thresholds", label: "Risk thresholds", icon: <Sliders size={16} /> },
@@ -87,7 +88,6 @@ export function navFor(portal: "customer" | "bank" | "admin"): NavItem[] {
     { to: "/app/admin/ai", label: "AI intelligence", icon: <Cpu size={16} /> },
     { to: "/app/admin/logs", label: "Logs & audit", icon: <ScrollText size={16} /> },
     { to: "/app/admin/security", label: "Security posture", icon: <ShieldCheck size={16} /> },
-    { to: "/app/admin/access", label: "Access control", icon: <Network size={16} /> },
   ];
 }
 

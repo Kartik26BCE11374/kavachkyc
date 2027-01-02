@@ -23,7 +23,7 @@ npx tsc --noEmit       # type check (build does NOT run tsc)
 npm run build          # emits dist/, which the backend then serves
 
 # tests (both suites must stay green; they use a throwaway database)
-cd /workspace/project && .venv/bin/python -m pytest test/backend -q      # 84 tests
+cd /workspace/project && .venv/bin/python -m pytest test/backend -q      # 91 tests
 cd /workspace/project/src/frontend && npx vitest run --config vitest.config.ts   # or: npm test (14 tests)
 
 # judged start path: the docker stack (backend :8000, nginx front :3000)
@@ -74,10 +74,10 @@ break by accident:
   Infinity (`1e999`) and Starlette's default 422 handler would turn that into a 500.
 - **Demo affordances are switches.** `KAVACH_DEMO_MODE=0` disables `/api/auth/demo-accounts`,
   randomises the seeded passwords, and makes a missing `KAVACH_PLATFORM_KEY` fatal at import.
-- **Perimeter data, not code.** `ip_allowlist` is a table. The demo front end reaches the API
-  through a platform proxy whose egress address changes (observed 10.1.1.58 → 10.1.1.186 in one
-  session), so one `10.1.0.0/16` demo-network row is seeded instead of a new `/32` per hour.
-  Sessions are pinned per /24 for the same reason.
+- **No address allow list.** The portals answer from anywhere; there is no `ip_allowlist` table and
+  no access-request queue. Authenticity rests on the face step plus a session pinned to the /24 that
+  passed it (`access.parse_ip` / the `fv_ip` claim), which is why the demo proxy's shifting egress
+  (10.1.1.58 → 10.1.1.186 observed) still needs a /24 rather than an exact address.
 - **The anomaly model caches on a clock, not on row count.** The live-ingestion simulator writes
   transactions continuously, so a count-keyed cache retrained the forest on almost every request.
   `MODEL_REFRESH_SECONDS = 30` plus a customer-count check keeps `/api/ai/scores` at ~0.1 s.
@@ -96,7 +96,9 @@ break by accident:
 | Isolation-forest scorer, narratives, grounded assistant | `src/backend/app/ai.py` |
 | Pub/sub bus + transaction simulator | `src/backend/app/live.py` |
 | Security middleware, headers, traffic monitor | `src/backend/app/security.py` |
-| Network allow list + access requests (privileged portals) | `src/backend/app/access.py` |
+| Client-IP parsing + session-to-network binding | `src/backend/app/access.py` |
+| Sample activity seeded on registration | `src/backend/app/sample.py` |
+| Demo mule accounts + fan-in/pass-through scoring | `src/backend/app/mules.py` |
 | Self-registration endpoint + two-step login/face stage | `src/backend/app/routers/auth.py` |
 | Face templates: dHash enrolment, Hamming matching | `src/backend/app/face.py` |
 | Central CKYC record (submit → CERSAI number → verify) | `src/backend/app/ckyc.py` |
@@ -113,8 +115,8 @@ pages under `src/pages/{customer,bank,admin}` plus `Logs.tsx`.
 - **Never expose raw identifiers.** New endpoints must project tokens (`tok_…`) and masked labels
   (`XXXXXX821L`, `ra***@okl`) only. The admin portal must never join `vault_kyc`.
 - **Privileged routes inherit two gates.** `bank_only` / `admin_only` come from `deps.require()`, which runs
-  role → `require_face` (`fv` claim freshness) → `require_ip` (`access.allowed`). Never hand-roll a guard
-  for those portals or the perimeter silently disappears.
+  role → `require_face` (`fv` claim freshness) → the network binding inside `deps`. Never hand-roll a guard
+  for those portals or the face/binding step silently disappears.
 - **Every login is two-step.** `POST /api/auth/login` returns `{"stage":"face","challenge":…}` for all three
   portals and never a session; the session is minted by `/api/auth/face/verify` (or `/face/enroll` when
   `face.enrolled` is false). Scripted checks must finish that step. The template a camera-less demo capture
@@ -135,15 +137,15 @@ pages under `src/pages/{customer,bank,admin}` plus `Logs.tsx`.
   number for the badge countdown — change both together.
 - **The customer portal is face-gated too.** Since self-registration, a customer's masked view opens only
   after the face step, and the CKYC submission re-uses the same template.
-- **The allow list keys on the proxy-reported address.** `security.client_ip` reads the first
+- **Session binding keys on the proxy-reported address.** `security.client_ip` reads the first
   `X-Forwarded-For` hop; tests should set that header instead of trying to bind a real interface.
-- **Reseeding clears the allow list and face templates.** The first privileged sign-in after a reseed
-  re-enrols the caller's address as `system:bootstrap`, so local demos keep working. Seeded templates use
-  `face.demo_template(email)`, so the "Use demo template" button in `FaceCapture` matches them.
-- **The perimeter stores the address, not the workstation.** A rebuilt container hands the caller a new
-  NAT address, so the gate answers `403 ip_blocked` and the sign-in screen offers the request form —
-  approve it from `/app/admin/access`, or allow the address directly. Bootstrap does not fire once real
-  entries exist.
+- **Reseeding clears face templates.** The first sign-in after a reseed re-enrols the caller's face, so
+  local demos keep working. Seeded templates use `face.demo_template(email)`, so the "Use demo template"
+  button in `FaceCapture` matches them.
+- **A session is bound to the network that passed the face step, not to the workstation.** A rebuilt
+  container or a new proxy hop hands the caller a different NAT address; the binding compares /24s, and a
+  token minted off-network (e.g. by a script with a different `X-Forwarded-For`) is rejected — mint demo
+  tokens with the same header the browser will send.
 - **Bank scoping is mandatory.** Officer routes filter by `user["bank_id"]`; do not trust client input.
 - **Audit everything mutating.** Use `audit.log(...)`; rows with empty hashes are sealed by `seal_chain()`.
 - **Consent gate.** Cross-bank rules must skip subjects without `cross_bank_risk_scoring` consent and

@@ -1,9 +1,8 @@
-"""Shared FastAPI dependencies: session parsing, network and role guards.
+"""Shared FastAPI dependencies: session parsing, face freshness and role guards.
 
-Every privileged request is checked three times over, in this order:
-role claim → face freshness (and the address that passed it) → source address allow
-list. Putting the last two inside the role guard means a new bank or admin route cannot
-accidentally ship without them.
+A privileged request is checked twice over, in this order: role claim → face freshness
+(and the network that passed it). Both checks live inside the role guard so a new bank or
+admin route cannot ship without them.
 """
 
 from __future__ import annotations
@@ -56,32 +55,11 @@ def require_face(request: Request, user: dict) -> None:
         raise _deny(403, "session_ip_changed", "This session was opened from another network — sign in again")
 
 
-def require_ip(request: Request, portal: str) -> None:
-    if portal not in access.PRIVILEGED:
-        return
-    ip = security.client_ip(request)
-    access.bootstrap_owner(ip)
-    ok, reason = access.allowed(ip, portal)
-    if ok:
-        return
-    security.record_event("ip.blocked", "high", None, ip, {"portal": portal, "path": request.url.path})
-    raise _deny(
-        403,
-        "ip_blocked",
-        "This address is not on the portal allow list",
-        ip=ip,
-        portal=portal,
-        reason=reason,
-        pending=bool(access.pending_for(ip)),
-    )
-
-
 def require(role: str):
     def guard(request: Request, user: dict = Depends(current_user)) -> dict:
         if user.get("role") != role:
             raise _deny(403, "role_mismatch", f"{role} portal access only")
         require_face(request, user)
-        require_ip(request, role)
         return user
 
     return guard
@@ -91,14 +69,12 @@ def officer_or_admin(request: Request, user: dict = Depends(current_user)) -> di
     """Shared console surface (copilot, live state): officers and oversight only.
 
     These routes used to hang off ``current_user`` alone, so a bank token that had never
-    passed the face step — or that arrived from an address off the allow list — could
-    still read consortium data.
+    passed the face step could still read consortium data.
     """
     role = user.get("role")
     if role not in access.PRIVILEGED:
         raise _deny(403, "role_mismatch", "Officer or oversight console only")
     require_face(request, user)
-    require_ip(request, role)
     return user
 
 
@@ -110,7 +86,6 @@ def session_user(request: Request, user: dict = Depends(current_user)) -> dict:
     """
     if user.get("role") in access.PRIVILEGED:
         require_face(request, user)
-        require_ip(request, user["role"])
     return user
 
 

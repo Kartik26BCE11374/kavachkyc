@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Building2,
   CheckCircle2,
-  Clock,
   Eye,
   EyeOff,
   Fingerprint,
@@ -12,9 +11,7 @@ import {
   Loader2,
   Lock,
   ScanFace,
-  ShieldAlert,
   ShieldCheck,
-  Send,
   UserPlus,
   UserRound,
   Zap,
@@ -139,10 +136,6 @@ export function Login() {
   const [error, setError] = useState<string | null>(null);
   const [demo, setDemo] = useState<any>(null);
   const [face, setFace] = useState<FaceChallenge | null>(null);
-  const [blocked, setBlocked] = useState<{ ip: string; portal: string; pending?: boolean } | null>(null);
-  const [reqForm, setReqForm] = useState({ name: "", email: "", bank_code: "", reason: "" });
-  const [reqState, setReqState] = useState<"idle" | "sending" | "sent" | "approved">("idle");
-  const [reqError, setReqError] = useState<string | null>(null);
   const [mode, setMode] = useState<"signin" | "register">("signin");
   const [reg, setReg] = useState({ name: "", email: "", mobile: "", city: "", pan: "", password: "", confirm: "" });
   const [regError, setRegError] = useState<string | null>(null);
@@ -172,7 +165,6 @@ export function Login() {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    setBlocked(null);
     try {
       const res = await login(portal, email, password);
       if (res.kind === "face") {
@@ -181,13 +173,7 @@ export function Login() {
       }
       navigate(home(res.user), { replace: true });
     } catch (err) {
-      const e = err as ApiError;
-      if (e.code === "ip_blocked" && e.payload) {
-        setBlocked({ ip: e.payload.ip, portal: e.payload.portal || portal, pending: e.payload.pending });
-        setReqForm((f) => ({ ...f, email: f.email || email }));
-      } else {
-        setError(e.message || "Sign-in failed");
-      }
+      setError((err as ApiError).message || "Sign-in failed");
     } finally {
       setBusy(false);
     }
@@ -240,48 +226,6 @@ export function Login() {
       setRegBusy(false);
     }
   };
-
-  const sendRequest = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setReqState("sending");
-    setReqError(null);
-    try {
-      await api("/api/access/requests", {
-        body: {
-          portal: blocked?.portal || portal,
-          name: reqForm.name,
-          email: reqForm.email,
-          bank_code: reqForm.bank_code || null,
-          reason: reqForm.reason || null,
-        },
-      });
-      setReqState("sent");
-      setBlocked((b) => (b ? { ...b, pending: true } : b));
-    } catch (err) {
-      setReqState("idle");
-      setReqError((err as ApiError).message || "Could not send the request");
-    }
-  };
-
-  const checkApproval = async () => {
-    try {
-      const res = await api<{ portals: Record<string, { allowed: boolean }> }>("/api/access/status");
-      const target = blocked?.portal || portal;
-      if (res.portals?.[target]?.allowed) {
-        setReqState("approved");
-        setBlocked(null);
-      }
-    } catch {
-      /* keep waiting */
-    }
-  };
-
-  useEffect(() => {
-    if (!blocked?.pending) return;
-    const id = window.setInterval(checkApproval, 8000);
-    return () => window.clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blocked?.pending, blocked?.portal]);
 
   const accounts: { name: string; email: string }[] =
     portal === "customer" ? demo?.customer || [] : portal === "bank" ? demo?.bank || [] : demo?.admin || [];
@@ -450,91 +394,6 @@ export function Login() {
                     busy={busy}
                     error={error}
                   />
-                </div>
-              ) : blocked ? (
-                <div className="mt-3 rounded-2xl border border-[rgba(251,113,133,0.35)] bg-[rgba(251,113,133,0.06)] p-3.5">
-                  <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#fda4af]">
-                    <ShieldAlert size={15} /> Network not on the allow list
-                  </div>
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-2)]">
-                    The {blocked.portal === "admin" ? "FIU-IND" : "bank"} portal only answers approved addresses. Your
-                    address <span className="mono text-[#fda4af]">{blocked.ip}</span> is not approved yet. Ask FIU-IND for
-                    access and it is granted from the oversight portal.
-                  </p>
-
-                  {reqState === "sent" || blocked.pending ? (
-                    <div className="mt-3 rounded-xl border border-[var(--line)] bg-black/25 p-3">
-                      <div className="flex items-center gap-2 text-[11.5px] text-[var(--medium)]">
-                        <Clock size={13} /> Request submitted — waiting for approval
-                      </div>
-                      <div className="mt-1 text-[10.5px] leading-relaxed text-[var(--muted)]">
-                        This page checks every few seconds. You can also sign in again once you are approved.
-                      </div>
-                      <button type="button" className="btn btn-sm mt-2.5" onClick={checkApproval}>
-                        <Loader2 size={12} /> Check now
-                      </button>
-                    </div>
-                  ) : (
-                    <form onSubmit={sendRequest} className="mt-3 space-y-2">
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="block">
-                          <span className="label">Your name</span>
-                          <input
-                            className="input"
-                            value={reqForm.name}
-                            onChange={(e) => setReqForm({ ...reqForm, name: e.target.value })}
-                            placeholder="Neha Kulkarni"
-                            required
-                          />
-                        </label>
-                        <label className="block">
-                          <span className="label">Work email</span>
-                          <input
-                            className="input"
-                            type="email"
-                            value={reqForm.email}
-                            onChange={(e) => setReqForm({ ...reqForm, email: e.target.value })}
-                            placeholder="you@bank.in"
-                            required
-                          />
-                        </label>
-                      </div>
-                      <label className="block">
-                        <span className="label">Institution / desk</span>
-                        <input
-                          className="input"
-                          value={reqForm.bank_code}
-                          onChange={(e) => setReqForm({ ...reqForm, bank_code: e.target.value })}
-                          placeholder="ICICI Bank — AML operations"
-                        />
-                      </label>
-                      <label className="block">
-                        <span className="label">Why do you need access?</span>
-                        <input
-                          className="input"
-                          value={reqForm.reason}
-                          onChange={(e) => setReqForm({ ...reqForm, reason: e.target.value })}
-                          placeholder="Quarterly STR review"
-                        />
-                      </label>
-                      {reqError && <div className="text-[11px] text-[#fda4af]">{reqError}</div>}
-                      <button type="submit" className="btn btn-primary w-full py-2.5" disabled={reqState === "sending"}>
-                        {reqState === "sending" ? <Loader2 size={14} className="spin" /> : <Send size={14} />}
-                        Request access
-                      </button>
-                    </form>
-                  )}
-
-                  <button
-                    type="button"
-                    className="mt-3 text-[10.5px] text-[var(--muted)] transition hover:text-[var(--text)]"
-                    onClick={() => {
-                      setBlocked(null);
-                      setReqState("idle");
-                    }}
-                  >
-                    Back to sign in
-                  </button>
                 </div>
               ) : mode === "register" ? (
                 <form onSubmit={submitRegister} className="mt-3 space-y-2.5">
@@ -711,15 +570,6 @@ export function Login() {
                       }}
                     >
                       <UserPlus size={13} /> New customer? Register here
-                    </button>
-                  )}
-                  {portal !== "customer" && (
-                    <button
-                      type="button"
-                      className="w-full py-1 text-[10.5px] text-[var(--muted)] transition hover:text-[var(--text)]"
-                      onClick={() => setBlocked({ ip: "this device", portal })}
-                    >
-                      Not on the allow list? Request access
                     </button>
                   )}
                 </form>

@@ -1,9 +1,35 @@
 import { useEffect, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, History, Radio } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Fingerprint, History, Radio, ScanSearch, ShieldCheck } from "lucide-react";
 import { useApi } from "../../lib/hooks";
 import { useLive, type LiveEvent } from "../../lib/auth";
-import { dt, inr, rel } from "../../lib/format";
-import { Empty, Panel, Spinner } from "../../components/ui";
+import { dt, inr, inrCompact, rel, titleCase } from "../../lib/format";
+import { BandStat, Empty, Panel, Spinner, StatBand } from "../../components/ui";
+
+const KYC_LABEL: Record<string, string> = {
+  verified: "Verified",
+  re_kyc_due: "Re-KYC due",
+  expired: "Expired",
+  pending: "Pending",
+  rejected: "Rejected",
+};
+
+/** Audit details arrive as JSON blobs; render the key facts, not the braces. */
+function detailText(raw: string): string {
+  if (!raw) return "—";
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      const parts = Object.entries(parsed)
+        .filter(([k]) => k !== "ip")
+        .slice(0, 3)
+        .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`);
+      return parts.join(" · ");
+    }
+  } catch {
+    /* plain string */
+  }
+  return raw;
+}
 
 export function CustomerActivity() {
   const { data, loading } = useApi<any>("/api/customer/activity");
@@ -46,6 +72,14 @@ export function CustomerActivity() {
         </p>
       </div>
 
+      <StatBand className="hidden sm:grid">
+        <BandStat label="Transactions" value={data.summary?.transactions ?? 0} sub="tokenised records" tone="accent" />
+        <BandStat label="Value screened" value={inrCompact(data.summary?.value ?? 0)} sub="all channels" />
+        <BandStat label="Credits" value={data.summary?.credits ?? 0} sub="inbound" tone="low" />
+        <BandStat label="Linked banks" value={(data.summary?.banks || []).length} sub={(data.summary?.banks || []).map((b: any) => b.code).join(" · ")} />
+        <BandStat label="Audit entries" value={(data.audit_trail || []).length} sub="about your data" tone="medium" />
+      </StatBand>
+
       <div className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-white/[0.025] px-3 py-2">
         <Radio size={13} className={connected ? "text-[var(--accent)]" : "text-[var(--muted)]"} />
         <span className="text-[11.5px] text-[var(--muted)]">
@@ -56,7 +90,7 @@ export function CustomerActivity() {
 
       <div className="grid gap-5 xl:grid-cols-[1.6fr_1fr]">
         <Panel title="Transactions (tokenised)" flush>
-          <div className="table-wrap">
+          <div className="table-wrap max-h-[520px] overflow-y-auto">
             <table className="data">
               <thead>
                 <tr>
@@ -124,6 +158,50 @@ export function CustomerActivity() {
           </div>
           <div className="flex items-center gap-2 border-t border-[var(--line)] px-4 py-2.5 text-[10px] text-[var(--muted)]">
             <History size={11} /> Every event is hash-chained and shown to the regulator on request.
+          </div>
+        </Panel>
+      </div>
+
+      <div className="grid gap-5 xl:grid-cols-[1fr_1.05fr]">
+        <Panel title="Audit trail" subtitle="Every action the platform took on your data" flush>
+          <div className="max-h-[420px] overflow-y-auto px-4 py-3">
+            {(data.audit_trail || []).length === 0 && <Empty title="No audit entries yet" />}
+            <ol className="relative space-y-2.5 border-l border-[var(--line)] pl-4">
+              {(data.audit_trail || []).map((e: any, i: number) => (
+                <li key={`${e.at}-${i}`} className="relative">
+                  <span
+                    className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full"
+                    style={{ background: "var(--accent)" }}
+                  />
+                  <div className="mono text-[11.5px]">{e.action}</div>
+                  <div className="truncate text-[10px] text-[var(--muted)]">{detailText(e.detail)}</div>
+                  <div className="text-[9.5px] text-[var(--faint)]">{dt(e.at)} · {rel(e.at)}</div>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <div className="flex items-center gap-2 border-t border-[var(--line)] px-4 py-2.5 text-[10px] text-[var(--muted)]">
+            <Fingerprint size={11} /> Scoped to your actor id — nobody else's entries appear here.
+          </div>
+        </Panel>
+
+        <Panel title="KYC footprint" subtitle="Masked status per linked bank" flush>
+          <div className="divide-y divide-[var(--line)]">
+            {(data.summary?.banks || []).map((b: any) => (
+              <div key={b.code} className="flex items-center justify-between gap-2 px-4 py-2.5">
+                <span className="flex items-center gap-2 text-[11.5px]">
+                  <ShieldCheck size={12} style={{ color: "var(--accent)" }} /> {b.code}
+                </span>
+                <span className={`pill pill-${b.kyc_status === "verified" ? "low" : b.kyc_status === "expired" ? "critical" : "medium"}`}>
+                  {KYC_LABEL[b.kyc_status] ?? titleCase(b.kyc_status)}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--line)] px-4 py-2.5">
+            <span className="flex items-center gap-1.5 text-[10.5px] text-[var(--muted)]">
+              <ScanSearch size={11} /> {data.summary?.screenings ?? 0} records screened against the Negative UPI Registry
+            </span>
           </div>
         </Panel>
       </div>

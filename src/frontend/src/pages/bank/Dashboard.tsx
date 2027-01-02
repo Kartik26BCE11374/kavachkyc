@@ -1,4 +1,4 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Activity,
@@ -8,16 +8,21 @@ import {
   Building2,
   Cpu,
   FileWarning,
+  Gauge,
   Radio,
+  ScanSearch,
   ShieldOff,
+  Snowflake,
   TrendingUp,
+  UserSearch,
   Users,
 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { api } from "../../lib/api";
 import { useApi } from "../../lib/hooks";
 import { useLive } from "../../lib/auth";
 import { inrCompact, rel, severityClass, statusClass, titleCase } from "../../lib/format";
-import { BandStat, Panel, Progress, Spinner, StatBand } from "../../components/ui";
+import { BandStat, Button, Panel, Progress, Spinner, StatBand, useToast } from "../../components/ui";
 import { LiveTicker } from "../../components/LiveTicker";
 import { Reveal } from "../../lib/motion";
 
@@ -35,11 +40,52 @@ export function BankDashboard() {
   const { data: feed } = useApi<any>("/api/live/feed?limit=12");
   const { data: ai } = useApi<any>("/api/ai/scores");
   const { connected, lastAlert } = useLive();
+  const [probe, setProbe] = useState("");
+  const [screen, setScreen] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
 
   if (loading && !data) return <Spinner label="Loading command centre…" />;
   if (!data) return null;
 
   const { kpis, trend, by_rule, recent, enforcement, bank } = data;
+  const mules = data.mules ?? { summary: {}, top: [] };
+  const limits = data.account_limits ?? [];
+  const nur = data.nur_watch ?? { entries: [], active: 0, exposure_value: 0, holds: 0 };
+
+  const runScreen = async () => {
+    if (!probe.includes("@")) {
+      toast.push("Enter a full UPI VPA (name@handle)", "err");
+      return;
+    }
+    setBusy(true);
+    try {
+      setScreen(await api<any>("/api/bank/nur/screen", { body: { vpa: probe } }));
+    } catch (e: any) {
+      toast.push(e.message, "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const holdMule = async (account: any) => {
+    try {
+      const alerts = await api<any>("/api/bank/alerts", { method: "GET" });
+      const match = (alerts.alerts || []).find(
+        (a: any) => a.customer_id === account.customer_id && ["open", "under_review"].includes(a.status)
+      );
+      if (!match) {
+        toast.push("No open alert on this account yet", "err");
+        return;
+      }
+      await api(`/api/bank/alerts/${match.id}/action`, {
+        body: { action: "hold", reason: `Mule pattern review — score ${account.score}` },
+      });
+      toast.push(`${account.account_masked} placed on hold`, "ok");
+    } catch (e: any) {
+      toast.push(e.message, "err");
+    }
+  };
   const criticalTrend = (trend || []).map((t: any) => t.critical + t.high);
   const volumeTrend = (trend || []).map((t: any) => t.critical + t.high + t.medium + t.low);
 
@@ -333,6 +379,218 @@ export function BankDashboard() {
           </Reveal>
         </div>
       </div>
+
+
+      <Reveal delay={40}>
+        <div className="grid gap-5 xl:grid-cols-[1.15fr_1fr]">
+          <Panel
+            title="Mule account detection"
+            subtitle={`Fan-in and pass-through scored over the last ${mules.summary.window_days ?? 30} days`}
+            action={
+              <Link
+                to="/app/bank/mules"
+                className="group inline-flex items-center gap-1 text-[11px] font-medium"
+                style={{ color: "var(--accent)" }}
+              >
+                Open console <ArrowRight size={11} className="transition-transform group-hover:translate-x-0.5" />
+              </Link>
+            }
+          >
+            <div className="mb-3 grid grid-cols-3 gap-2">
+              {[
+                ["Confirmed", mules.summary.confirmed ?? 0, "var(--critical)"],
+                ["Suspects", mules.summary.suspects ?? 0, "var(--high)"],
+                ["Registry-linked", mules.summary.nur_linked ?? 0, "var(--medium)"],
+              ].map(([label, value, color]) => (
+                <div key={String(label)} className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-2.5 py-2">
+                  <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">{label}</div>
+                  <div className="mono mt-1 text-[17px] leading-none" style={{ color: String(color) }}>
+                    {value as number}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="space-y-2.5">
+              {(mules.top || []).slice(0, 3).map((a: any) => (
+                <div key={a.customer_id} className="flex items-center gap-2.5">
+                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[var(--line-2)] bg-white/[0.03]">
+                    <UserSearch size={12} style={{ color: a.confirmed ? "var(--critical)" : "var(--muted)" }} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="truncate text-[11.5px]">{a.name}</span>
+                      <span className="mono shrink-0 text-[10px] text-[var(--muted)]">{a.score}</span>
+                    </div>
+                    <Progress
+                      value={a.score}
+                      tone={a.confirmed ? "var(--critical)" : a.band === "high" ? "var(--high)" : "var(--medium)"}
+                    />
+                    <div className="mt-1 truncate text-[9.5px] text-[var(--faint)]">
+                      {a.account_masked} · {a.signals[0] || "no signals"}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => holdMule(a)}
+                    title="Place the open alert on this account on hold"
+                    className="rounded-lg border border-[var(--line-2)] p-1.5 text-[var(--muted)] transition hover:text-[var(--text)]"
+                  >
+                    <Snowflake size={11} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </Panel>
+
+          <Panel
+            title="Account thresholds"
+            subtitle="Per-account limits with today's spend against them"
+            action={<Gauge size={14} style={{ color: "var(--accent)" }} />}
+            flush
+          >
+            <div className="table-wrap max-h-[286px] overflow-y-auto">
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>Account</th>
+                    <th className="text-right">Daily limit</th>
+                    <th className="text-right">Used</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {limits.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="py-8 text-center text-[11.5px] text-[var(--muted)]">
+                        No limits published yet.
+                      </td>
+                    </tr>
+                  )}
+                  {limits.map((a: any) => (
+                    <tr key={`${a.customer_id}-${a.account_masked}`} className="row-hover">
+                      <td>
+                        <div className="truncate text-[11.5px]">{a.name}</div>
+                        <div className="mono text-[9.5px] text-[var(--faint)]">{a.account_masked}</div>
+                      </td>
+                      <td className="mono text-right text-[11px]">{inrCompact(a.daily_limit)}</td>
+                      <td className="mono text-right text-[11px]">
+                        <div>{inrCompact(a.used_today)}</div>
+                        <div className="text-[9.5px] text-[var(--faint)]">{Math.round(a.utilisation * 100)}%</div>
+                      </td>
+                      <td>
+                        <span
+                          className={`pill pill-${a.status === "breached" ? "critical" : a.status === "near" ? "medium" : "low"}`}
+                        >
+                          {titleCase(a.status)}
+                        </span>
+                        {a.reason && <div className="mt-0.5 text-[9px] text-[var(--faint)]">{a.reason}</div>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Panel>
+        </div>
+      </Reveal>
+
+      <Reveal delay={50}>
+        <Panel
+          title="Negative UPI watchlist"
+          subtitle="Transaction monitoring and negative screening against the consortium registry"
+          action={
+            <span className="flex items-center gap-2">
+              <span className="pill pill-critical">{nur.active} active</span>
+              <span className="pill pill-high">{inrCompact(nur.exposure_value)} exposure</span>
+              <span className="pill">{nur.holds} holds</span>
+            </span>
+          }
+        >
+          <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
+            <div className="table-wrap max-h-[260px] overflow-y-auto">
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>Listed VPA</th>
+                    <th>Category</th>
+                    <th className="text-right">Exposures</th>
+                    <th className="text-right">Value</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {nur.entries.map((e: any) => (
+                    <tr key={e.id} className="row-hover">
+                      <td className="mono text-[11px]">{e.vpa_masked}</td>
+                      <td className="text-[11px] text-[var(--muted)]">{e.category}</td>
+                      <td className="mono text-right text-[11px]">{e.exposure}</td>
+                      <td className="mono text-right text-[11px]">{inrCompact(e.exposure_value)}</td>
+                      <td>
+                        <span
+                          className={`pill pill-${e.status === "active" ? "critical" : e.status === "blocked" ? "high" : "low"}`}
+                        >
+                          {titleCase(e.status)}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
+                <ScanSearch size={11} /> Screen a counterparty
+              </div>
+              <div className="flex gap-2">
+                <input
+                  value={probe}
+                  onChange={(e) => setProbe(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && runScreen()}
+                  placeholder="name@handle"
+                  className="input mono flex-1 text-[11.5px]"
+                />
+                <Button onClick={runScreen} disabled={busy}>
+                  {busy ? "…" : "Screen"}
+                </Button>
+              </div>
+              {screen ? (
+                <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] p-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="mono text-[11px]">{screen.vpa_masked}</span>
+                    <span className={`pill pill-${screen.listed ? "critical" : "low"}`}>
+                      {screen.listed ? "Listed" : "Clean"}
+                    </span>
+                  </div>
+                  {screen.listed ? (
+                    <>
+                      <div className="mt-1 text-[10.5px] text-[var(--muted)]">
+                        {screen.entry?.category} · {screen.entry?.status}
+                      </div>
+                      <div className="mt-1.5 text-[10.5px] text-[var(--text-2)]">
+                        {screen.exposure.length} exposure(s) · {inrCompact(screen.exposure_value)}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="mt-1 text-[10.5px] text-[var(--muted)]">No registry entry for this VPA.</div>
+                  )}
+                </div>
+              ) : (
+                <p className="text-[10.5px] leading-relaxed text-[var(--faint)]">
+                  Screening answers from the tokenised registry: a match returns category, status and this bank's
+                  own exposure to that beneficiary.
+                </p>
+              )}
+              <Link
+                to="/app/bank/registry"
+                className="group inline-flex items-center gap-1 text-[11px] font-medium"
+                style={{ color: "var(--accent)" }}
+              >
+                Manage registry <ArrowRight size={11} className="transition-transform group-hover:translate-x-0.5" />
+              </Link>
+            </div>
+          </div>
+        </Panel>
+      </Reveal>
 
       <Reveal delay={60}>
         <div className="grid gap-3 sm:grid-cols-3">

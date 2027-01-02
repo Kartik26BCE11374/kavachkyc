@@ -250,7 +250,7 @@ def activity(user: dict = Depends(customer_only)):
             conn.execute(
                 "SELECT t.ref, t.ts, t.direction, t.amount, t.channel, t.counterparty_vpa_masked, "
                 "t.purpose_code, b.code AS bank_code FROM transactions t JOIN banks b ON b.id = t.bank_id "
-                "WHERE t.customer_id = ? ORDER BY t.ts DESC LIMIT 40",
+                "WHERE t.customer_id = ? ORDER BY t.ts DESC LIMIT 60",
                 (user["sub"],),
             )
         )
@@ -260,7 +260,42 @@ def activity(user: dict = Depends(customer_only)):
                 (user["sub"],),
             )
         )
-    return {"transactions": txs, "consent_events": events}
+        # The customer's own slice of the hash-chained trail: what the platform did with
+        # their data, in order, with nothing about anybody else.
+        trail = rows(
+            conn.execute(
+                "SELECT at, action, detail FROM audit_log WHERE actor = ? "
+                "ORDER BY at DESC, id DESC LIMIT 20",
+                (user["email"],),
+            )
+        )
+        totals = conn.execute(
+            "SELECT COUNT(*) c, COALESCE(SUM(amount),0) s, "
+            "SUM(CASE WHEN direction = 'IN' THEN 1 ELSE 0 END) inn FROM transactions WHERE customer_id = ?",
+            (user["sub"],),
+        ).fetchone()
+        banks = rows(
+            conn.execute(
+                "SELECT b.code, v.kyc_status FROM vault_kyc v JOIN banks b ON b.id = v.bank_id "
+                "WHERE v.customer_id = ? ORDER BY b.code",
+                (user["sub"],),
+            )
+        )
+        screens = conn.execute(
+            "SELECT COUNT(*) c FROM transactions WHERE customer_id = ?", (user["sub"],)
+        ).fetchone()["c"]
+    return {
+        "transactions": txs,
+        "consent_events": events,
+        "audit_trail": trail,
+        "summary": {
+            "transactions": totals["c"],
+            "value": round(totals["s"], 2),
+            "credits": totals["inn"] or 0,
+            "banks": banks,
+            "screenings": screens,
+        },
+    }
 
 
 @router.get("/export")

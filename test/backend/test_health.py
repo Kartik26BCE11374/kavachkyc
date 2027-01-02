@@ -22,7 +22,8 @@ def test_seeded_dataset_has_four_banks_and_twelve_customers(client):
         txns = rows(conn.execute("SELECT id FROM transactions"))
 
     assert [b["code"] for b in banks] == ["HDFC", "ICICI", "SBIN", "UTIB"]
-    assert len(customers) == 12
+    # 12 demo customers + the 2 dummy mule accounts the bank console demonstrates against
+    assert len(customers) == 14
     assert len(txns) > 100
 
 

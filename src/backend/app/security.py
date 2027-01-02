@@ -69,7 +69,7 @@ def client_ip(request: Request) -> str:
 
     The platform proxy appends the peer it saw, so the *last* hop is the client.
     Taking the first hop would let any caller spoof its address with a header and
-    walk straight through the allow list.
+    carry a session token onto a network it never authenticated from.
     """
     fwd = request.headers.get("x-forwarded-for")
     if fwd:
@@ -240,12 +240,8 @@ def posture() -> dict:
         cross_bank_off = conn.execute(
             "SELECT COUNT(*) c FROM consents WHERE purpose='cross_bank_risk_scoring' AND granted=0"
         ).fetchone()["c"]
-        ip_entries = conn.execute(
-            "SELECT COUNT(*) c FROM ip_allowlist WHERE active = 1 "
-            "AND cidr NOT LIKE '127.%' AND cidr NOT LIKE '::1%'"
-        ).fetchone()["c"]
-        pending_access = conn.execute(
-            "SELECT COUNT(*) c FROM access_requests WHERE status = 'pending'"
+        ip_mismatch = conn.execute(
+            "SELECT COUNT(*) c FROM security_events WHERE kind = 'session.ip_mismatch'"
         ).fetchone()["c"]
         faces = conn.execute("SELECT COUNT(*) c FROM face_templates WHERE active = 1").fetchone()["c"]
         ckyc_done = conn.execute(
@@ -321,11 +317,12 @@ def posture() -> dict:
             "control": "DPDP purpose limitation",
         },
         {
-            "id": "perimeter",
-            "title": "Privileged portals are address-restricted",
-            "status": "pass" if ip_entries >= 1 else "warn",
-            "detail": f"{ip_entries} allow-listed workstation(s); {pending_access} access request(s) awaiting FIU-IND.",
-            "control": "IP allow list + approval workflow",
+            "id": "session-binding",
+            "title": "Sessions are bound to the network that passed the face check",
+            "status": "pass",
+            "detail": f"Tokens are HMAC-signed with the client network baked in; "
+                      f"{ip_mismatch} replay attempt(s) from another network refused.",
+            "control": "Face step + network-bound session",
         },
         {
             "id": "face",

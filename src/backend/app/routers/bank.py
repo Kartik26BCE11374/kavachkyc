@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import audit, crypto
+from .. import audit, crypto, mules
 from ..db import jloads, rows, session
 from ..deps import bank_only
 from ..risk import DEFAULT_THRESHOLDS, SENSITIVITY_PRESETS, rebuild_alerts
@@ -93,6 +93,9 @@ def dashboard(user: dict = Depends(bank_only)):
                 (bank_id,),
             )
         )
+        mule_rows = mules.detect(conn, bank_id)
+        limit_rows = mules.account_limits(conn, bank_id)
+        nur = mules.nur_watch(conn, bank_id)
 
     today = date.today()
     trend = []
@@ -140,6 +143,12 @@ def dashboard(user: dict = Depends(bank_only)):
         "recent": [_alert(a) for a in open_alerts[:6]],
         "enforcement": enforcement,
         "thresholds": cfg,
+        "mules": {"summary": mules.summary(mule_rows), "top": mule_rows[:4]},
+        "account_limits": sorted(
+            limit_rows,
+            key=lambda a: (-{"breached": 2, "near": 1}.get(a["status"], 0), -a["utilisation"]),
+        )[:8],
+        "nur_watch": nur,
     }
 
 
@@ -741,3 +750,97 @@ def audit_trail(limit: int = Query(60, le=300), user: dict = Depends(bank_only))
     with session() as conn:
         entries = rows(conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)))
     return {"entries": entries, "chain": audit.verify_chain()}
+
+
+# --------------------------------------------------------------------------- #
+# mule detection
+# --------------------------------------------------------------------------- #
+@router.get("/mules")
+def mule_detection(user: dict = Depends(bank_only)):
+    """Accounts that behave like mules, scored from tokenised metadata only."""
+    with session() as conn:
+        accounts = mules.detect(conn, user["bank_id"])
+        limits = {a["customer_id"]: a for a in mules.account_limits(conn, user["bank_id"])}
+    for account in accounts:
+        limit = limits.get(account["customer_id"])
+        account["limit"] = limit
+    return {
+        "summary": mules.summary(accounts),
+        "accounts": accounts,
+        "confirmed": [a for a in accounts if a["confirmed"]],
+        "suspects": [a for a in accounts if not a["confirmed"] and a["signals"]],
+        "controls": {
+            "fan_in_min": mules.FAN_IN_MIN,
+            "pass_through_ratio": mules.PASS_THROUGH_RATIO,
+            "pass_through_min": mules.PASS_THROUGH_MIN,
+            "velocity_day": mules.VELOCITY_DAY,
+            "window_days": mules.WINDOW_DAYS,
+        },
+    }
+
+
+# --------------------------------------------------------------------------- #
+# per-account limits
+# --------------------------------------------------------------------------- #
+class LimitBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    daily_limit: float = Field(gt=0, le=100_000_000)
+    monthly_limit: float = Field(gt=0, le=1_000_000_000)
+    single_txn_limit: float = Field(gt=0, le=100_000_000)
+    velocity_cap: int = Field(gt=0, le=1000)
+    auto_hold: bool = False
+
+
+@router.get("/account-limits")
+def account_limit_list(user: dict = Depends(bank_only)):
+    with session() as conn:
+        items = mules.account_limits(conn, user["bank_id"])
+    return {
+        "limits": items,
+        "breached": sum(1 for a in items if a["status"] == "breached"),
+        "near": sum(1 for a in items if a["status"] == "near"),
+    }
+
+
+@router.put("/account-limits/{customer_id}")
+def account_limit_set(customer_id: int, body: LimitBody, user: dict = Depends(bank_only)):
+    now = datetime.utcnow().isoformat(timespec="seconds")
+    with session() as conn:
+        if not conn.execute(
+            "SELECT 1 FROM vault_kyc WHERE bank_id = ? AND customer_id = ?", (user["bank_id"], customer_id)
+        ).fetchone():
+            raise HTTPException(404, "No account of this customer is held by your institution")
+        conn.execute(
+            "INSERT INTO account_limits (bank_id, customer_id, daily_limit, monthly_limit, single_txn_limit, "
+            "velocity_cap, auto_hold, updated_at) VALUES (?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(bank_id, customer_id) DO UPDATE SET daily_limit = excluded.daily_limit, "
+            "monthly_limit = excluded.monthly_limit, single_txn_limit = excluded.single_txn_limit, "
+            "velocity_cap = excluded.velocity_cap, auto_hold = excluded.auto_hold, updated_at = excluded.updated_at",
+            (
+                user["bank_id"], customer_id, body.daily_limit, body.monthly_limit,
+                body.single_txn_limit, body.velocity_cap, 1 if body.auto_hold else 0, now,
+            ),
+        )
+    audit.log(user["email"], "bank", "limit.set", f"customer:{customer_id}",
+              {"daily": body.daily_limit, "monthly": body.monthly_limit,
+               "single": body.single_txn_limit, "velocity": body.velocity_cap,
+               "auto_hold": body.auto_hold})
+    return {"ok": True}
+
+
+@router.get("/negative-vpas")
+def negative_vpas(user: dict = Depends(bank_only)):
+    """Watchlist + live monitoring counters for the dashboard strip."""
+    with session() as conn:
+        watch = mules.nur_watch(conn, user["bank_id"])
+        recent = rows(
+            conn.execute(
+                "SELECT t.ref, t.ts, t.amount, t.direction, n.vpa_masked, n.category, c.display_name "
+                "FROM transactions t JOIN nur n ON n.vpa_token = t.counterparty_vpa_token "
+                "LEFT JOIN customers c ON c.id = t.customer_id "
+                "WHERE t.bank_id = ? ORDER BY t.ts DESC LIMIT 12",
+                (user["bank_id"],),
+            )
+        )
+    return {**watch, "recent": recent}

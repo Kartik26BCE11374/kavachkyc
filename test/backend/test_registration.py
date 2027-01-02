@@ -8,13 +8,14 @@ _seen = itertools.count(1)
 
 
 def _payload(**overrides) -> dict:
+    """A distinct identity every time: mobile and PAN are unique per person."""
     n = next(_seen)
     body = {
         "name": "Test Customer",
         "email": f"new.customer{n}@example.com",
         "password": "test12345",
-        "mobile": "9812345670",
-        "pan": "ABCDE1234F",
+        "mobile": f"98{n:08d}",
+        "pan": f"ABCDE{n:04d}{chr(65 + n % 26)}",
         "city": "Pune",
     }
     body.update(overrides)
@@ -103,6 +104,10 @@ def test_registration_refuses_duplicate_and_staff_emails(client):
 
     assert client.post("/api/auth/register", json=body, headers=headers).status_code == 201
     assert client.post("/api/auth/register", json=body, headers=headers).status_code == 409
+    # Same person, same identifiers: a second account is refused outright.
+    for field in ("mobile", "pan"):
+        clone = {**body, "email": f"another.{field}.probe@example.com"}
+        assert client.post("/api/auth/register", json=clone, headers=headers).status_code == 409
     assert client.post(
         "/api/auth/register", json=_payload(email="officer@hdfcbank.in"), headers=headers
     ).status_code == 409

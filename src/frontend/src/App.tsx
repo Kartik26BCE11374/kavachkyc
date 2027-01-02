@@ -12,6 +12,7 @@ import { CustomerCkyc } from "./pages/customer/Ckyc";
 import { BankDashboard } from "./pages/bank/Dashboard";
 import { BankAlerts } from "./pages/bank/Alerts";
 import { BankLive } from "./pages/bank/Live";
+import { BankMules } from "./pages/bank/Mules";
 import { BankRegistry } from "./pages/bank/Registry";
 import { BankRemittances } from "./pages/bank/Remittances";
 import { BankThresholds } from "./pages/bank/Thresholds";
@@ -24,7 +25,6 @@ import { AdminRfi } from "./pages/admin/Rfi";
 import { AdminRegistry } from "./pages/admin/Registry";
 import { AdminAi } from "./pages/admin/Ai";
 import { AdminSecurity } from "./pages/admin/Security";
-import { AdminAccess } from "./pages/admin/Access";
 
 const HOME: Record<Role, string> = {
   customer: "/app/customer",
@@ -53,6 +53,7 @@ export default function App() {
       <Route path="/app/bank" element={<Guard portal="bank"><BankDashboard /></Guard>} />
       <Route path="/app/bank/alerts" element={<Guard portal="bank"><BankAlerts /></Guard>} />
       <Route path="/app/bank/live" element={<Guard portal="bank"><BankLive /></Guard>} />
+      <Route path="/app/bank/mules" element={<Guard portal="bank"><BankMules /></Guard>} />
       <Route path="/app/bank/registry" element={<Guard portal="bank"><BankRegistry /></Guard>} />
       <Route path="/app/bank/remittances" element={<Guard portal="bank"><BankRemittances /></Guard>} />
       <Route path="/app/bank/thresholds" element={<Guard portal="bank"><BankThresholds /></Guard>} />
@@ -66,7 +67,6 @@ export default function App() {
       <Route path="/app/admin/ai" element={<Guard portal="admin"><AdminAi /></Guard>} />
       <Route path="/app/admin/logs" element={<Guard portal="admin"><LogsPage /></Guard>} />
       <Route path="/app/admin/security" element={<Guard portal="admin"><AdminSecurity /></Guard>} />
-      <Route path="/app/admin/access" element={<Guard portal="admin"><AdminAccess /></Guard>} />
 
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>

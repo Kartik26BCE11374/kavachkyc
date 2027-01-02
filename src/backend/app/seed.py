@@ -13,6 +13,7 @@ import random
 from datetime import datetime, timedelta
 
 from . import crypto, security, face
+from .sample import ensure_account_limit, ensure_mule_dummies
 from .db import connect, init_db, session
 from .risk import DEFAULT_THRESHOLDS, rebuild_alerts
 
@@ -289,10 +290,11 @@ def seed() -> None:
         token = crypto.tokenize(pan)
         cur = conn.execute(
             "INSERT INTO customers (token, display_name, pan_masked, mobile_masked, email_masked, email, "
-            "city, onboarded_at, password_hash) VALUES (?,?,?,?,?,?,?,?,?)",
+            "city, onboarded_at, password_hash, pan_token, mobile_token) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (token, name, crypto.mask_pan(pan), crypto.mask_mobile(mobile),
              crypto.mask_email(email), email, city, _iso(NOW - timedelta(days=rng.randint(200, 1500))),
-             crypto.hash_password(demo_password)),
+             crypto.hash_password(demo_password), crypto.tokenize(pan, "pan"),
+             crypto.tokenize(mobile, "mobile")),
         )
         cid = cur.lastrowid
 
@@ -321,6 +323,7 @@ def seed() -> None:
                 "pep": False,
                 "verified_by": f"{code} Ops",
             }
+            band = rng.choice(["low", "low", "medium", "high"])
             conn.execute(
                 "INSERT INTO vault_kyc (bank_id, customer_id, account_token, account_masked, ifsc, kyc_status, "
                 "kyc_expiry, risk_band, payload_enc, verified_fields, linked_at, last_reviewed_at) "
@@ -328,13 +331,14 @@ def seed() -> None:
                 (
                     bank_id, cid, crypto.tokenize(acct, "acct"), crypto.mask_account(acct),
                     vault["ifsc"], status, expiry.strftime("%Y-%m-%d"),
-                    rng.choice(["low", "low", "medium", "high"]),
+                    band,
                     crypto.encrypt_vault(code, vault),
                     json.dumps(["name", "pan", "dob", "address", "mobile"]),
                     _iso(NOW - timedelta(days=rng.randint(60, 900))),
                     _iso(NOW - timedelta(days=rng.randint(1, 200))),
                 ),
             )
+            ensure_account_limit(conn, bank_id, cid, band)
 
         for purpose in ("kyc_verification", "cross_bank_risk_scoring", "regulatory_reporting",
                         "marketing", "data_retention_extended"):
@@ -402,6 +406,7 @@ def seed() -> None:
         ],
     )
 
+    ensure_mule_dummies(conn)
     conn.commit()
     conn.close()
 
@@ -440,7 +445,7 @@ def _work_queue() -> None:
                         ),
                     )
     seal_chain()
-    _seed_perimeter_and_ckyc()
+    _seed_ckyc()
     log("system", "system", "seed.complete", "platform", {"note": "demo dataset loaded"})
     _seed_security_events()
 
@@ -465,22 +470,11 @@ def _seed_security_events() -> None:
             )
 
 
-def _seed_perimeter_and_ckyc() -> None:
-    """Allow-list baseline + one CKYC record so the consortium views are not empty."""
+def _seed_ckyc() -> None:
+    """One CKYC record so the consortium views are not empty."""
 
     now = _iso(NOW)
     with session() as conn:
-        conn.executemany(
-            "INSERT INTO ip_allowlist (cidr, portal, label, added_by, added_at, active) VALUES (?,?,?,?,?,1)",
-            [
-                ("127.0.0.1/32", "all", "Server loopback (ops, health checks)", "system:seed", now),
-                # The demo front end reaches the API through a platform proxy whose egress
-                # address changes; one network entry keeps the portal reachable instead of a
-                # new /32 every time it rebinds.
-                ("10.1.0.0/16", "all", "Kavach demo network (platform proxy)", "system:seed", now),
-            ],
-        )
-
         # Rahul Verma already holds a CERSAI number: this is what "CKYC once, KYC everywhere" looks like.
         rahul = conn.execute("SELECT id, token FROM customers WHERE email = ?", ("rahul.verma@example.com",)).fetchone()
         if rahul:
