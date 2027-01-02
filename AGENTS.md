@@ -6,8 +6,7 @@ admin). FastAPI + SQLite backend, React 18 + Vite + Tailwind 4 frontend, served 
 ## Commands
 
 ```bash
-# one-shot deploy (seeds if the DB is missing, builds if dist/ is missing, then serves)
-pip install -r backend/requirements.txt
+# one-shot deploy: bootstraps .venv, seeds if the DB is missing, builds if dist/ is missing, then serves
 setsid nohup ./run.sh > /tmp/kavach.log 2>&1 < /dev/null &   # survives the shell; `setsid` matters
 curl -s localhost:12000/api/health | python3 -m json.tool
 
@@ -75,6 +74,10 @@ pages under `src/pages/{customer,bank,admin}` plus `Logs.tsx`.
   `X-Forwarded-For` hop; tests should set that header instead of trying to bind a real interface.
 - **Reseeding clears the allow list and face templates.** The first privileged sign-in after a reseed
   re-enrols the caller's address as `system:bootstrap`, so local demos keep working.
+- **The perimeter stores the address, not the workstation.** A rebuilt container hands the caller a new
+  NAT address, so the gate answers `403 ip_blocked` and the sign-in screen offers the request form —
+  approve it from `/app/admin/access`, or allow the address directly. Bootstrap does not fire once real
+  entries exist.
 - **Bank scoping is mandatory.** Officer routes filter by `user["bank_id"]`; do not trust client input.
 - **Audit everything mutating.** Use `audit.log(...)`; rows with empty hashes are sealed by `seal_chain()`.
 - **Consent gate.** Cross-bank rules must skip subjects without `cross_bank_risk_scoring` consent and
