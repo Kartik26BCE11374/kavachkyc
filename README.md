@@ -139,13 +139,17 @@ flowchart TB
 
 ## 5. Screenshots
 
-| Sign-in with the face gate | Customer portal |
+| Sign-in and portal choice | Customer portal |
 |---|---|
-| ![Login](screenshots/login-face-gate.png) | ![Customer](screenshots/customer-portal.png) |
+| ![Login](screenshots/login.png) | ![Customer](screenshots/customer-portal.png) |
 
-| Bank / Principal Officer console | FIU-IND oversight |
+| Bank / Principal Officer console | Mule account detection |
 |---|---|
-| ![Bank](screenshots/bank-command-centre.png) | ![FIU](screenshots/fiu-oversight.png) |
+| ![Bank](screenshots/bank-command-centre.png) | ![Mules](screenshots/mule-detection.png) |
+
+| FIU-IND oversight |
+|---|
+| ![FIU](screenshots/fiu-oversight.png) |
 
 ---
 
@@ -210,8 +214,10 @@ Copy `.env.example` to `.env` to change any of these; the defaults are the demo 
 | `KAVACH_PLATFORM_KEY` | demo master key | HMAC tokenisation and session signing. Rotate outside the demo. |
 | `KAVACH_BANK_KEY_SEED` | `bank-vault-seed-v1` | Per-bank vault key derivation. |
 | `KAVACH_DB` | `/data/kavach.db` in Docker | SQLite location. |
-| `KAVACH_ALLOW_LOOPBACK` | `1` | Treat loopback as allow-listed. |
-| `KAVACH_IP_BOOTSTRAP` | `1` | First non-loopback sign-in becomes perimeter owner, keeping the demo reachable behind a proxy. |
+| `KAVACH_DEMO_MODE` | `1` | Seeded accounts share the documented password and `/api/auth/demo-accounts` answers; `0` randomises them. |
+| `KAVACH_SESSION_TTL` | `14400` | Session lifetime in seconds. |
+| `KAVACH_MAX_BODY_BYTES` | `262144` | Largest request body the API accepts. |
+| `KAVACH_ALLOWED_ORIGINS` | unset | Extra cross-origin callers; unset means same-origin only, which is what the single-origin deployment needs. |
 | `KAVACH_FACE_MAX_DISTANCE` | `12` | dHash Hamming ceiling for a face match. |
 | `KAVACH_FACE_MIN_MOTION` | `1.5` | Minimum liveness motion; a still photo scores near zero. |
 | `KAVACH_FACE_TTL` | `7200` | Seconds a face check stays fresh. |
@@ -227,7 +233,7 @@ Copy `.env.example` to `.env` to change any of these; the defaults are the demo 
 │   ├── backend/            FastAPI app, rules, crypto, seed       (app/)
 │   └── frontend/           React + Vite SPA                       (src/)
 ├── test/
-│   ├── backend/            pytest suite: auth, perimeter, privacy, rules, health
+│   ├── backend/            pytest suite: auth, face gate, privacy, rules, mules, health
 │   └── frontend/           Vitest suite: formatters, face hashing
 ├── docker/
 │   ├── docker-compose.yml  the one-command start
@@ -244,22 +250,19 @@ Copy `.env.example` to `.env` to change any of these; the defaults are the demo 
 
 ## 8. Tests
 
-```bash
-pytest test/backend
-cd src/frontend && npm test
-```
-
-The backend suite seeds a throwaway database, so it never touches demo data.
+The backend suite runs with `pytest test/backend` from the repo root; the Vitest suite runs with
+`npm test` inside `src/frontend`. The backend suite seeds a throwaway database, so it never touches
+demo data.
 
 | File | What it proves |
 |---|---|
 | `test/backend/test_health.py` | Audit chain verifies, seeded dataset is intact, security headers are sent. |
 | `test/backend/test_registration.py` | Registration returns a face challenge and no session, stores masks only, seeds consent defaults, rejects malformed/duplicate/staff emails, throttles abuse. |
 | `test/backend/test_face_gate.py` | A password alone never mints a token for any portal; a wrong face or forged challenge is refused. |
-| `test/backend/test_perimeter.py` | Unlisted addresses are refused by privileged portals, allow-listed addresses still face the face step, customers are unaffected, an unlisted officer can request access. |
 | `test/backend/test_privacy.py` | No portal response contains a raw PAN, mobile or email; vault blobs are unreadable at rest. |
 | `test/backend/test_risk_engine.py` | Planted typologies fire, clean customers stay below threshold, rule codes are the documented set; the anomaly feature matches its brute-force reference and the forest is not retrained by every ingested row. |
 | `test/backend/test_login_throttle.py` | Per-address throttling answers 429 once the window is spent. |
+| `test/backend/test_sample_data_and_mules.py` | A new registration seeds usable sample activity and two demo mule accounts; mule scoring, limit breaches and the bank-side views stay consistent with the tokenised data. |
 | `test/backend/test_security_checklist.py` | One test per point of the security checklist in section 11, including the unauthenticated-route sweep and the cross-tenant IDOR set. |
 
 ---
@@ -300,7 +303,7 @@ for that bank only. Scores are blended with the AI percentile before ranking.
 
 ## 11. Security and privacy controls
 
-### 11.1 Sign-in and perimeter
+### 11.1 Sign-in and session binding
 
 | Control | Where |
 |---|---|

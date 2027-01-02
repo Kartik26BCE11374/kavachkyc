@@ -47,7 +47,8 @@ curl -s -X POST localhost:12000/api/auth/login -H 'Content-Type: application/jso
    screenshots, one start command, address, settings, role split.
 4. `ppt/ppt.md` and `demo/demo.md`, each containing exactly one link.
 5. `docker/docker-compose.yml` with at least two Dockerfiles in `docker/`, README quoting exactly one
-   `docker compose` command.
+   start command (a fenced `docker compose -f docker/docker-compose.yml up --build`); test commands
+   stay in prose so the README never shows a second way to start the platform.
 6. `/tmp/kavach_rules_check.py` (kept outside the repo on purpose) validates all of the above:
    `GITHUB_TOKEN=… .venv/bin/python /tmp/kavach_rules_check.py --local` (or without `--local` to read
    the pushed tree from GitHub).
@@ -64,8 +65,8 @@ prototype history, so a fast-forward push works as soon as a write-capable token
 break by accident:
 
 - **Guards are dependencies, not inline checks.** `bank_only`/`admin_only`/`officer_or_admin`
-  each enforce role → face freshness → the address that passed the face check → IP allow
-  list. A new privileged route must use them; `current_user` alone is for the customer app.
+  each enforce role → face freshness → the /24 that passed the face check. A new privileged
+  route must use them; `current_user` alone is for the customer app.
 - **Tenant scope on every query.** SQLite has no RLS. Bank-facing reads filter on
   `bank_id`; the shared Negative UPI Registry filters writes on `reported_by`. The AI copilot
   takes `bank_id` and scopes subject lookups, scores and aggregates to it (`None` = oversight).
