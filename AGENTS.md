@@ -171,6 +171,12 @@ pages under `src/pages/{customer,bank,admin}` plus `Logs.tsx`.
   allowed).
 - **Single origin in production.** The API and the built SPA are served by the same uvicorn process on
   port 12000; the SSE stream and the API share that origin.
+- **Redeploy = rebuild `dist/`, then restart one process.** A shipped `dist/` is only picked up on the
+  next page load, but backend code needs a restart. Kill the exact PID from
+  `pgrep -f "uvicorn app.main:app"` and confirm the port is free before starting again: a lingering
+  instance keeps answering with the old code while the new one reports healthy, and both pass
+  `/api/health`. `docker/dev-server.sh` skips seeding when `kavach.db` exists, so a restart keeps the
+  allow list and ingested data.
 - **SSE auth flow:** `POST /api/live/ticket` (Bearer) → `GET /api/live/stream?ticket=…`. Tickets are
   single-use and expire in 120 s.
 - **Re-seeding wipes the database**, including live-ingested transactions. Stop the server, run
