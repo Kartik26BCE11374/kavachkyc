@@ -5,7 +5,7 @@ import time
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import access, audit, crypto, face, security
 from ..db import rows, session
@@ -28,18 +28,26 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 class LoginBody(BaseModel):
-    email: str
-    password: str
-    portal: str = "customer"
+    model_config = ConfigDict(extra="forbid")
+
+    # Unbounded strings here mean unbounded password hashing work: a 1 MB "password" is a
+    # free denial of service against the PBKDF2 step.
+    email: str = Field(min_length=3, max_length=160)
+    password: str = Field(min_length=1, max_length=200)
+    portal: str = Field(default="customer", pattern="^(customer|bank|admin)$")
 
 
 class RegisterBody(BaseModel):
-    name: str = ""
-    email: str = ""
-    password: str = ""
-    mobile: str = ""
-    pan: str = ""
-    city: str | None = None
+    """No ``role`` field on purpose: registration always creates a customer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(default="", max_length=120)
+    email: str = Field(default="", max_length=160)
+    password: str = Field(default="", max_length=200)
+    mobile: str = Field(default="", max_length=20)
+    pan: str = Field(default="", max_length=12)
+    city: str | None = Field(default=None, max_length=80)
 
 
 @router.post("/register", status_code=201)
@@ -122,6 +130,10 @@ def login(body: LoginBody, request: Request):
     allowed, reason = security.login_guard(ip, email)
     if not allowed:
         raise HTTPException(status_code=429, detail=reason)
+    allowed, reason = security.api_guard("auth.login", ip, limit=40, window=60)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=reason)
+
     if body.portal in access.PRIVILEGED:
         access.bootstrap_owner(ip)
         ip_ok, ip_reason = access.allowed(ip, body.portal)
@@ -207,9 +219,12 @@ def login(body: LoginBody, request: Request):
 
 
 class FaceBody(BaseModel):
-    challenge: str
-    template: str
-    motion: float | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    challenge: str = Field(min_length=10, max_length=2000)
+    template: str = Field(pattern="^[0-9a-fA-F]{16}$")
+    # Required: the server refuses a capture with no liveness measurement at all.
+    motion: float = Field(ge=0, le=100_000, allow_inf_nan=False)
 
 
 def _open_challenge(body: FaceBody, request: Request) -> tuple[dict, str]:
@@ -284,7 +299,17 @@ def me(user: dict = Depends(current_user)):
 
 
 @router.get("/demo-accounts")
-def demo_accounts():
+def demo_accounts(request: Request):
+    """Demo doorbell: which seeded identities exist, never their credential.
+
+    Gated by ``KAVACH_DEMO_MODE`` so a real deployment does not publish its staff
+    directory, and the shared demo password is not part of the response.
+    """
+    if not security.DEMO_MODE:
+        raise HTTPException(status_code=404, detail="Not found")
+    allowed, reason = security.api_guard("auth.demo-accounts", security.client_ip(request), limit=10, window=60)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=reason)
     with session() as conn:
         customers = rows(conn.execute("SELECT display_name, email FROM customers ORDER BY id LIMIT 3"))
         officers = rows(
@@ -294,7 +319,7 @@ def demo_accounts():
         )
         admin = conn.execute("SELECT name, email FROM admins LIMIT 1").fetchone()
     return {
-        "password": "demo1234",
+        "demo_mode": True,
         "customer": [{"name": c["display_name"], "email": c["email"]} for c in customers],
         "bank": [{"name": o["name"], "email": o["email"], "bank": o["bank"]} for o in officers],
         "admin": [{"name": admin["name"], "email": admin["email"]}] if admin else [],

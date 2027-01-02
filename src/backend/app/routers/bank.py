@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import audit, crypto
 from ..db import jloads, rows, session
@@ -216,8 +217,8 @@ def get_alert(alert_id: int, user: dict = Depends(bank_only)):
 
 
 class StatusBody(BaseModel):
-    status: str
-    note: str = ""
+    status: str = Field(max_length=30)
+    note: str = Field(default="", max_length=300)
 
 
 @router.post("/alerts/{alert_id}/status")
@@ -240,6 +241,8 @@ def set_status(alert_id: int, body: StatusBody, user: dict = Depends(bank_only))
 
 
 class ActionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     action: str = Field(pattern="^(hold|block|release)$")
     reason: str = Field(min_length=6, max_length=300)
 
@@ -306,8 +309,10 @@ def get_thresholds(user: dict = Depends(bank_only)):
 
 
 class ThresholdBody(BaseModel):
-    thresholds: dict
-    note: str = ""
+    model_config = ConfigDict(extra="forbid")
+
+    thresholds: dict[str, float | int]
+    note: str = Field(default="", max_length=200)
 
 
 @router.put("/thresholds")
@@ -319,6 +324,12 @@ def update_thresholds(body: ThresholdBody, user: dict = Depends(bank_only)):
             raise HTTPException(400, f"Unknown threshold '{key}'")
         if key in numeric and not isinstance(value, (int, float)):
             raise HTTPException(400, f"'{key}' must be numeric")
+        # A number from the browser is still untrusted: NaN, infinities and negatives
+        # would poison every later comparison in the rule engine.
+        if isinstance(value, (int, float)) and not math.isfinite(float(value)):
+            raise HTTPException(400, f"'{key}' must be a finite number")
+        if isinstance(value, (int, float)) and value < 0:
+            raise HTTPException(400, f"'{key}' cannot be negative")
     with session() as conn:
         cfg, version = _thresholds(conn, user["bank_id"])
         updated = {**cfg, **merged}
@@ -345,7 +356,7 @@ def update_thresholds(body: ThresholdBody, user: dict = Depends(bank_only)):
 
 
 class PresetBody(BaseModel):
-    preset: str
+    preset: str = Field(max_length=40)
 
 
 @router.post("/thresholds/preset")
@@ -378,6 +389,8 @@ def nur_list(user: dict = Depends(bank_only)):
 
 
 class NurBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     vpa: str = Field(min_length=5, max_length=120)
     category: str = Field(min_length=3, max_length=60)
     reason: str = Field(min_length=6, max_length=300)
@@ -411,23 +424,32 @@ def nur_add(body: NurBody, user: dict = Depends(bank_only)):
 
 
 class NurStatusBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     status: str = Field(pattern="^(active|blocked|cleared)$")
 
 
 @router.patch("/nur/{entry_id}")
 def nur_update(entry_id: int, body: NurStatusBody, user: dict = Depends(bank_only)):
     with session() as conn:
-        entry = conn.execute("SELECT * FROM nur WHERE id = ?", (entry_id,)).fetchone()
+        # The Negative UPI Registry is shared across the consortium, but only the
+        # institution that reported an entry may change its status.
+        entry = conn.execute(
+            "SELECT * FROM nur WHERE id = ? AND reported_by = ?", (entry_id, user["bank_id"])
+        ).fetchone()
         if not entry:
-            raise HTTPException(404, "Registry entry not found")
-        conn.execute("UPDATE nur SET status = ? WHERE id = ?", (body.status, entry_id))
+            raise HTTPException(404, "You can only change entries your institution reported")
+        conn.execute(
+            "UPDATE nur SET status = ? WHERE id = ? AND reported_by = ?",
+            (body.status, entry_id, user["bank_id"]),
+        )
     audit.log(user["email"], "bank", f"nur.{body.status}", f"nur:{entry_id}", {"vpa": entry["vpa_masked"]})
     rebuild_alerts()
     return {"ok": True, "status": body.status}
 
 
 class ScreenBody(BaseModel):
-    vpa: str
+    vpa: str = Field(min_length=5, max_length=120)
 
 
 @router.post("/nur/screen")
@@ -484,9 +506,13 @@ def remittances(user: dict = Depends(bank_only)):
 
 
 class RemitScreenBody(BaseModel):
-    amount: float
-    country: str
-    purpose_code: str
+    model_config = ConfigDict(extra="forbid")
+
+    # The amount is an input to a server-side score, never a value the client can set on a
+    # decision: bounds keep NaN/Infinity/negatives out of the arithmetic.
+    amount: float = Field(gt=0, le=100_000_000, allow_inf_nan=False)
+    country: str = Field(min_length=2, max_length=60)
+    purpose_code: str = Field(min_length=2, max_length=20)
 
 
 @router.post("/remittance/screen")
@@ -618,9 +644,11 @@ def rfi_list(user: dict = Depends(bank_only)):
 
 
 class RfiBody(BaseModel):
-    customer_id: int
-    requested_items: list[str] = []
-    due_days: int = 7
+    model_config = ConfigDict(extra="forbid")
+
+    customer_id: int = Field(ge=1)
+    requested_items: list[str] = Field(default_factory=list, max_length=12)
+    due_days: int = Field(default=7, ge=1, le=180)
 
 
 @router.post("/rfis")
@@ -636,7 +664,7 @@ def rfi_create(body: RfiBody, user: dict = Depends(bank_only)):
         seq = conn.execute("SELECT COUNT(*) c FROM rfis").fetchone()["c"] + 413
         ref = f"FIU/RFI/{date.today().year}/{seq:04d}"
         now = datetime.utcnow()
-        items = body.requested_items or [
+        items = [str(i).strip()[:120] for i in body.requested_items if str(i).strip()][:12] or [
             "Beneficiary KYC extract", "Source-of-funds declaration", "Tokenised transaction extract",
         ]
         conn.execute(

@@ -57,9 +57,13 @@ const PILLARS = [
 export function Login() {
   const { login, completeFace, user } = useAuth();
   const navigate = useNavigate();
+  // Demo build only: the password is shown on screen and documented in the README, and
+  // the API no longer hands it out. A real deployment ships with demo mode off.
+  const DEMO_PASSWORD = "demo1234";
+
   const [portal, setPortal] = useState<Role>("customer");
   const [email, setEmail] = useState("priya.sharma@example.com");
-  const [password, setPassword] = useState("demo1234");
+  const [password, setPassword] = useState(DEMO_PASSWORD);
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

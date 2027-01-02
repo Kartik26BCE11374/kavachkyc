@@ -71,10 +71,21 @@ def enrolled(subject_type: str, subject_id: int) -> dict | None:
     return dict(rec) if rec else None
 
 
+def _check_liveness(motion: float | None) -> float:
+    """A still photograph has (almost) no frame-to-frame motion, so this is required.
+
+    It used to be optional: a caller that simply omitted the field skipped the check.
+    """
+    if motion is None:
+        raise ValueError("Liveness measurement missing — capture from a live camera")
+    if motion < MIN_MOTION:
+        raise ValueError("Liveness check failed — hold still, then move slightly during capture")
+    return float(motion)
+
+
 def enroll(subject_type: str, subject_id: int, template: str, actor: str, motion: float | None = None) -> dict:
     tpl = valid_template(template)
-    if motion is not None and motion < MIN_MOTION:
-        raise ValueError("Liveness check failed — hold still, then move slightly during capture")
+    _check_liveness(motion)
     with session() as conn:
         conn.execute(
             "INSERT INTO face_templates (subject_type, subject_id, template, algorithm, enrolled_at, verify_count, fail_count, active) "
@@ -95,12 +106,13 @@ def enroll(subject_type: str, subject_id: int, template: str, actor: str, motion
 
 def verify(subject_type: str, subject_id: int, template: str, actor: str, motion: float | None = None) -> dict:
     tpl = valid_template(template)
+    _check_liveness(motion)
     rec = enrolled(subject_type, subject_id)
     if not rec:
         raise LookupError("No enrolled face for this account")
     distance = hamming(rec["template"], tpl)
     similarity = round(1 - distance / 64, 4)
-    liveness_ok = motion is None or motion >= MIN_MOTION
+    liveness_ok = motion is not None and motion >= MIN_MOTION
     ok = distance <= MAX_DISTANCE and liveness_ok
     with session() as conn:
         if ok:

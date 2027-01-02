@@ -23,7 +23,7 @@ npx tsc --noEmit       # type check (build does NOT run tsc)
 npm run build          # emits dist/, which the backend then serves
 
 # tests (both suites must stay green; they use a throwaway database)
-cd /workspace/project && .venv/bin/python -m pytest test/backend -q      # 27 tests
+cd /workspace/project && .venv/bin/python -m pytest test/backend -q      # 84 tests
 cd /workspace/project/src/frontend && npx vitest run --config vitest.config.ts   # or: npm test (14 tests)
 
 # judged start path: the docker stack (backend :8000, nginx front :3000)
@@ -56,6 +56,26 @@ curl -s -X POST localhost:12000/api/auth/login -H 'Content-Type: application/jso
 token is read-only for `Kartik26BCE11374/kavachkyc`. Local `main` is already the merge of the older
 prototype history, so a fast-forward push works as soon as a write-capable token is available:
 `git push origin refs/remotes/origin/main:refs/heads/legacy-client-only && git push origin main`.
+
+## Security invariants (do not regress)
+
+`test/backend/test_security_checklist.py` has one test per checklist item; the README
+(section 11.2) carries the same table with the reasoning. The invariants that are easy to
+break by accident:
+
+- **Guards are dependencies, not inline checks.** `bank_only`/`admin_only`/`officer_or_admin`
+  each enforce role → face freshness → the address that passed the face check → IP allow
+  list. A new privileged route must use them; `current_user` alone is for the customer app.
+- **Tenant scope on every query.** SQLite has no RLS. Bank-facing reads filter on
+  `bank_id`; the shared Negative UPI Registry filters writes on `reported_by`. The AI copilot
+  takes `bank_id` and scopes subject lookups, scores and aggregates to it (`None` = oversight).
+- **Bodies are allow-listed.** `model_config = ConfigDict(extra="forbid")` on anything that
+  merges a dict; numeric fields need finite/positive bounds because browsers can send NaN or
+  Infinity (`1e999`) and Starlette's default 422 handler would turn that into a 500.
+- **Demo affordances are switches.** `KAVACH_DEMO_MODE=0` disables `/api/auth/demo-accounts`,
+  randomises the seeded passwords, and makes a missing `KAVACH_PLATFORM_KEY` fatal at import.
+- **No CORS grant by default.** The app is single-origin; `KAVACH_ALLOWED_ORIGINS` is opt-in
+  and `allow_credentials` stays off.
 
 ## Architecture map
 

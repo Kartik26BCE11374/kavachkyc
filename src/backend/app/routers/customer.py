@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import audit, crypto
 from ..db import jloads, rows, session
@@ -53,15 +53,19 @@ PURPOSES = [
 
 
 class ConsentBody(BaseModel):
-    purpose: str
+    model_config = ConfigDict(extra="forbid")
+
+    purpose: str = Field(max_length=40)
     granted: bool
 
 
 class ReKycBody(BaseModel):
-    bank_code: str
+    model_config = ConfigDict(extra="forbid")
+
+    bank_code: str = Field(min_length=2, max_length=12)
     address: str = Field(min_length=4, max_length=200)
-    mobile: str = Field(min_length=10, max_length=10)
-    occupation: str = "Salaried"
+    mobile: str = Field(pattern="^[0-9]{10}$")
+    occupation: str = Field(default="Salaried", max_length=40)
 
 
 @router.get("/overview")

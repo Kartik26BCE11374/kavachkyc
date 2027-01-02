@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import ckyc
 from ..db import session
@@ -13,13 +13,17 @@ router = APIRouter(prefix="/api/ckyc", tags=["ckyc"])
 
 
 class StepBody(BaseModel):
-    step: str
-    data: dict = {}
+    model_config = ConfigDict(extra="forbid")
+
+    step: str = Field(min_length=2, max_length=40)
+    data: dict = Field(default_factory=dict)
 
 
 class FaceBody(BaseModel):
-    template: str
-    motion: float | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    template: str = Field(pattern="^[0-9a-fA-F]{16}$")
+    motion: float = Field(ge=0, le=100_000, allow_inf_nan=False)
 
 
 def _public(rec: dict) -> dict:

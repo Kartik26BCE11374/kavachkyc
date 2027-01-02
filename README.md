@@ -224,6 +224,7 @@ The backend suite seeds a throwaway database, so it never touches demo data.
 | `test/backend/test_privacy.py` | No portal response contains a raw PAN, mobile or email; vault blobs are unreadable at rest. |
 | `test/backend/test_risk_engine.py` | Planted typologies fire, clean customers stay below threshold, rule codes are the documented set. |
 | `test/backend/test_login_throttle.py` | Per-address throttling answers 429 once the window is spent. |
+| `test/backend/test_security_checklist.py` | One test per point of the security checklist in section 11, including the unauthenticated-route sweep and the cross-tenant IDOR set. |
 
 ---
 
@@ -263,16 +264,63 @@ for that bank only. Scores are blended with the AI percentile before ranking.
 
 ## 11. Security and privacy controls
 
+### 11.1 Sign-in and perimeter
+
 | Control | Where |
 |---|---|
 | Two-gate privileged sign-in (allow list, then face) | `src/backend/app/access.py`, `routers/auth.py` |
 | Face enrolment required before a new customer gets a session | `routers/auth.py` |
-| Liveness check rejects still photos | `src/frontend/src/lib/face.ts`, `app/face.py` |
-| Session with face-freshness claim, re-checked per request | `app/deps.py` |
-| Sliding-window login throttle and per-identity lockout | `app/security.py` |
-| CSP, frame denial, nosniff, referrer policy | `app/security.py`, `docker/frontend.Dockerfile` |
+| Liveness measurement required — a still photo cannot enrol or verify | `src/frontend/src/lib/face.ts`, `app/face.py` |
+| Session carries face-freshness plus the address that passed it; both re-checked per request | `app/deps.py` |
+| Short-lived, single-purpose stream ticket for SSE (never the session in a URL) | `routers/live.py` |
+| Sliding-window login throttle, per-identity lockout, per-route throttles | `app/security.py` |
+| CSP, frame denial, nosniff, referrer policy, body-size cap | `app/security.py`, `docker/frontend.Dockerfile` |
 | Hash-chained audit log with live verification | `app/audit.py` |
 | Allow list changes audited and versioned | `routers/admin.py` |
+
+### 11.2 The 24-point checklist
+
+Every row states the finding, the fix and the test that keeps it fixed. Tests live in
+`test/backend/test_security_checklist.py` and are named after the item number.
+
+| # | Item | Finding in this codebase | Control | Test |
+|---|---|---|---|---|
+| 1 | SQL injection | All values bound as `?` parameters; the one interpolated statement (`pragma_table_info`) now takes the table name as a parameter. | Parameterised SQL only | `test_1_*` |
+| 2 | XSS | No `dangerouslySetInnerHTML`/`innerHTML`; React escapes; CSP has `script-src 'self'` with no `unsafe-inline`, plus `frame-ancestors 'none'`. | Escape on render, CSP as backstop | `test_2_*` |
+| 3 | CSRF | No cookie authentication at all: the only credential is an `Authorization` header the browser never attaches on its own. | Header-bound sessions | `test_3_*` |
+| 4 | SSRF | The backend makes no outbound HTTP request; the copilot answers from SQL only. | No egress path | `test_4_*` |
+| 5 | CORS | Was `allow_origins=["*"]` **with** `allow_credentials=True`. Now no CORS grant at all (single-origin app); opt in with `KAVACH_ALLOWED_ORIGINS`, credentials off. | Same-origin by default | `test_5_*` |
+| 6 | RCE | No `eval`/`exec`/`pickle`/`yaml.load`/`subprocess`; vault payloads stay data. | No dynamic execution | `test_6_*` |
+| 7 | Prompt injection | Copilot text could steer intent selection with no refusal path. Now a marker tripwire refuses and logs the attempt, and the copilot stays scoped whatever the text says. | Treat input as data, log attempts | `test_7_*` |
+| 8 | Session hijacking | Token in `localStorage`, 12 h TTL, `fv_ip` recorded but never checked; a live-stream ticket was accepted as a full session. Now 4 h default (`KAVACH_SESSION_TTL`), address-pinned for privileged portals, and scope tokens are rejected. | Pinned, short, single-purpose | `test_8_*` |
+| 9 | Exposed API keys | `/api/auth/demo-accounts` was unauthenticated and returned the shared demo password. Now gated by `KAVACH_DEMO_MODE`, throttled, and returns identities only. | Gate demo affordances | `test_9_*` |
+| 10 | Unauthenticated endpoints | Nine public routes by design; everything else demands a session. | Default deny | `test_10_*` |
+| 11 | Mass assignment | Every body is an explicit model and `extra="forbid"` wherever a dict is merged; `role` never comes from a body. | Allow-list fields | `test_11_*` |
+| 12 | Unverified webhooks | No inbound webhook surface exists. | No surface | `test_12_*` |
+| 13 | Public storage | SQLite plus a static mount of `dist`; the SPA fallback resolves and rejects traversal. | No bucket, traversal checked | `test_13_*` |
+| 14 | Input validation | Lengths, patterns, ranges and finite numbers on every body; 256 KB body cap; 422 shape that does not echo input. | Constrain at the edge | `test_14_*` |
+| 15 | File uploads | No upload endpoint; the only generated file is JSON built server-side. | No upload path | `test_15_*` |
+| 16 | Excessive AI permissions | The copilot has no tools, no write SQL, and needs a face-verified officer session. | Read-only, guarded | `test_16_*` |
+| 17 | Privilege escalation | Roles come from the staff tables at sign-in; each portal compares an exact role. | Role from source of truth | `test_17_*` |
+| 18 | Auth bypass | A password alone returns a challenge, never a token; liveness is now mandatory, so a staged photo cannot finish the step. | Two-gate, mandatory liveness | `test_18_*` |
+| 19 | Test admin account | `admin@fiu.gov.in` exists only because demo mode is on; with `KAVACH_DEMO_MODE=0` the seed installs random secrets instead and the app refuses to start without real keys. | Demo switch | `test_19_*` |
+| 20 | Keys on the server | Keys read from the environment only, never sent to the client; startup fails when a key is missing outside demo mode. | Server-side secrets | `test_20_*` |
+| 21 | Client-supplied amounts | Scores, bands and decisions are computed server-side; bounds keep NaN/Infinity/negatives out, and a client-supplied `score` is rejected. | Compute, never accept | `test_21_*` |
+| 22 | Users pick their own role | `RegisterBody` has no role field and `extra="forbid"` rejects one; the `portal` value only selects which table authenticates. | Role not user input | `test_22_*` |
+| 23 | AI delete access | No DELETE route exists in the API and the AI layer issues no writes, so the copilot cannot delete anything. | No destructive tools | `test_23_*` |
+| 24 | Row-level security | SQLite has no RLS, so the equivalent guarantee is a tenant filter on every query — proven by walking the bank surface with one bank's session against another bank's rows. Two leaks were found and fixed: `PATCH /api/bank/nur/{id}` could rewrite another institution's registry entry, and the copilot looked up subjects across the whole consortium. | Tenant scope + IDOR sweep | `test_24_*` |
+
+### 11.3 Before a real deployment
+
+1. Set `KAVACH_DEMO_MODE=0`. The known demo password, the demo directory endpoint and the
+   demo token keys all switch off; the app refuses to start without `KAVACH_PLATFORM_KEY`.
+2. Set `KAVACH_PLATFORM_KEY`, `KAVACH_BANK_KEY_SEED` and rotate any existing data.
+3. Set `KAVACH_ALLOW_LOOPBACK=0` and `KAVACH_IP_BOOTSTRAP=0`, then seed the allow list from
+   the oversight portal.
+4. Remove the seeded identities: `DELETE FROM admins WHERE email='admin@fiu.gov.in';` and the
+   matching `officers`/`customers` rows.
+5. Terminate TLS in front of the app and keep `KAVACH_ALLOWED_ORIGINS` empty unless another
+   origin really must call the API.
 
 ---
 

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
 
-from .. import ai
+from .. import ai, security
 from ..db import jloads, rows, session
-from ..deps import admin_only, bank_only, current_user
+from ..deps import admin_only, bank_only, officer_or_admin
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
@@ -50,15 +50,23 @@ def alert_case(alert_id: int, user: dict = Depends(bank_only)):
 
 
 class ChatBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     message: str = Field(min_length=2, max_length=400)
 
 
 @router.post("/chat")
-def chat(body: ChatBody, user: dict = Depends(current_user)):
-    if user["role"] == "customer":
-        raise HTTPException(403, "The analyst copilot is available to officers and oversight only")
+def chat(body: ChatBody, request: Request, user: dict = Depends(officer_or_admin)):
+    ip = security.client_ip(request)
+    allowed, message = security.api_guard("ai.chat", ip, limit=30, window=60)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=message)
+    bank_id = user.get("bank_id") if user["role"] == "bank" else None
     with session() as conn:
-        reply = ai.chat(conn, body.message, user.get("bank_id"))
+        reply = ai.chat(conn, body.message, bank_id)
+    if reply.get("refused"):
+        security.record_event("ai.injection_refused", "high", user.get("email"), ip,
+                              {"message": body.message[:160], "role": user["role"]})
     return reply
 
 

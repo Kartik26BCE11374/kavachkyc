@@ -15,12 +15,19 @@ import os
 import secrets
 import time
 
-_PLATFORM_KEY = os.environ.get(
-    "KAVACH_PLATFORM_KEY", "kavach-kyc::platform::demo::master::v1"
-).encode()
-_BANK_KEY_SEED = os.environ.get("KAVACH_BANK_KEY_SEED", "bank-vault-seed-v1").encode()
+_DEMO_KEY = "kavach-kyc::platform::demo::master::v1"
+_DEMO_SEED = "bank-vault-seed-v1"
+_DEMO_MODE = os.environ.get("KAVACH_DEMO_MODE", "1") != "0"
 
-SESSION_TTL_SECONDS = 12 * 60 * 60
+# In a real deployment the keys must arrive from the environment: refusing to start is
+# better than silently signing sessions with the key that is published in this repo.
+if not _DEMO_MODE and not os.environ.get("KAVACH_PLATFORM_KEY"):
+    raise RuntimeError("KAVACH_PLATFORM_KEY must be set when KAVACH_DEMO_MODE=0")
+
+_PLATFORM_KEY = os.environ.get("KAVACH_PLATFORM_KEY", _DEMO_KEY).encode()
+_BANK_KEY_SEED = os.environ.get("KAVACH_BANK_KEY_SEED", _DEMO_SEED).encode()
+
+SESSION_TTL_SECONDS = int(os.environ.get("KAVACH_SESSION_TTL", str(4 * 60 * 60)))
 
 
 # --------------------------------------------------------------------------- #

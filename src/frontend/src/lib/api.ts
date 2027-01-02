@@ -41,7 +41,8 @@ export async function api<T = any>(
   const code = String(detail?.code || "");
   const lostSession =
     (res.status === 401 && !code.startsWith("face")) ||
-    (res.status === 403 && ["face_required", "face_expired", "ip_blocked"].includes(code));
+    (res.status === 403 &&
+      ["face_required", "face_expired", "ip_blocked", "session_ip_changed", "wrong_token_scope"].includes(code));
   if (lostSession) {
     setToken(null);
     window.dispatchEvent(new Event("kavach:logout"));

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query
 
 from .. import audit, security
 from ..db import rows, session
-from ..deps import admin_only, current_user
+from ..deps import admin_only, session_user
 
 router = APIRouter(prefix="/api", tags=["logs"])
 
@@ -21,7 +21,7 @@ def logs(
     limit: int = Query(150, le=500),
     source: str = "all",
     q: str | None = None,
-    user: dict = Depends(current_user),
+    user: dict = Depends(session_user),
 ):
     with session() as conn:
         bank_code = user.get("bank_code")
@@ -79,20 +79,44 @@ def logs(
         )
 
     if user["role"] == "bank":
-        code = bank_code or ""
+        # Fail closed: an officer with no bank code sees nothing rather than everything.
+        code = (bank_code or "").upper()
+        tag = f"bank:{code}"
         entries = [
             e
             for e in entries
-            if e["source"] == "ingest" and e.get("bank_id") == user["bank_id"]
-            or e["source"] == "audit" and (code in (e["entity"] or "") or code in (e["detail"] or ""))
-            or e["source"] == "security" and e["actor"] in officers
+            if (
+                e["source"] == "ingest"
+                and e.get("bank_id") == user["bank_id"]
+            )
+            or (
+                e["source"] == "audit"
+                and code
+                and (tag in (e["entity"] or "").upper() or tag in (e["detail"] or "").upper())
+            )
+            or (
+                e["source"] == "security"
+                and e["actor"] in officers
+            )
         ]
     elif user["role"] == "customer":
+        # A data principal sees the audit rows written against their own subject or by
+        # their own account — never a row that merely mentions someone else.
+        token = (user.get("token") or "")[:12]
+        subject = f"customer:{user['sub']}"
+        email = (user.get("email") or "").lower()
         entries = [
             e
             for e in entries
-            if e["source"] == "audit" and f"purpose" in (e["entity"] or "") and False
+            if e["source"] == "audit"
+            and (
+                (token and token in (e["entity"] or ""))
+                or subject == (e["entity"] or "")
+                or (email and (e["actor"] or "").lower() == email)
+            )
         ]
+    else:
+        entries = [e for e in entries if e["source"] != "security" or user["role"] == "admin"]
 
     if source != "all":
         entries = [e for e in entries if e["source"] == source]

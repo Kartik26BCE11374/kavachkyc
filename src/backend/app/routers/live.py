@@ -11,13 +11,13 @@ from pydantic import BaseModel
 
 from .. import crypto, live
 from ..db import rows, session
-from ..deps import bank_only, current_user
+from ..deps import bank_only, officer_or_admin, session_user
 
 router = APIRouter(prefix="/api/live", tags=["live"])
 
 
 @router.post("/ticket")
-def ticket(user: dict = Depends(current_user)):
+def ticket(user: dict = Depends(session_user)):
     """Short-lived, single-purpose credential so the stream URL carries no session."""
     claims = {
         "role": user["role"],
@@ -29,7 +29,7 @@ def ticket(user: dict = Depends(current_user)):
 
 
 @router.get("/state")
-def state(user: dict = Depends(current_user)):
+def state(user: dict = Depends(officer_or_admin)):
     with session() as conn:
         running = conn.execute("SELECT value FROM live_state WHERE key='running'").fetchone()
         since = (datetime.utcnow() - timedelta(minutes=15)).isoformat(timespec="seconds")
@@ -138,7 +138,7 @@ async def stream(ticket: str = Query(...)):
 
 
 @router.get("/feed")
-def feed(limit: int = Query(40, le=120), user: dict = Depends(current_user)):
+def feed(limit: int = Query(40, le=120), user: dict = Depends(session_user)):
     with session() as conn:
         if user["role"] == "bank":
             events = rows(

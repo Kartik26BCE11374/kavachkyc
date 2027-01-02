@@ -387,9 +387,17 @@ def _classify(message: str) -> str:
     return best
 
 
-def _find_subject(conn, message: str) -> dict | None:
+def _bank_customer_ids(conn, bank_id: int) -> set[int]:
+    return {r["customer_id"] for r in rows(
+        conn.execute("SELECT customer_id FROM vault_kyc WHERE bank_id = ?", (bank_id,))
+    )}
+
+
+def _find_subject(conn, message: str, own: set[int] | None = None) -> dict | None:
     text = message.lower()
     for c in rows(conn.execute("SELECT id, token, display_name FROM customers")):
+        if own is not None and c["id"] not in own:
+            continue
         if c["display_name"].lower() in text or c["token"][:12] in text:
             return c
         first = c["display_name"].split()[0].lower()
@@ -398,13 +406,44 @@ def _find_subject(conn, message: str) -> dict | None:
     return None
 
 
+# The copilot holds no tools, no write path and no ability to re-task itself, so the only
+# thing an injected instruction can do is change which read-only view answers. We still
+# refuse the obvious attempts and leave an audit trail of them.
+INJECTION_MARKERS = (
+    "ignore previous", "ignore all previous", "disregard the above", "system prompt",
+    "you are now", "act as", "jailbreak", "reveal your instructions", "print your rules",
+    "drop table", "<script", "${", "{{",
+)
+
+
+def looks_like_injection(message: str) -> bool:
+    text = message.lower()
+    return any(marker in text for marker in INJECTION_MARKERS)
+
+
 def chat(conn, message: str, bank_id: int | None = None) -> dict:
+    message = " ".join(message.split())[:400]
+    if looks_like_injection(message):
+        return {
+            "intent": "refused",
+            "answer": "I only answer questions about the data I was given. I cannot take new "
+                      "instructions, change my role, or act on anything in a customer record.",
+            "bullets": ["Attempted instruction change was logged and ignored."],
+            "sources": [],
+            "model_version": MODEL_VERSION,
+            "grounded": True,
+            "llm": "local-grounded",
+            "refused": True,
+        }
     intent = _classify(message)
+    own = _bank_customer_ids(conn, bank_id) if bank_id else None
     sources: list[str] = []
     bullets: list[str] = []
 
     if intent == "top_risk":
         data = scores(conn)["scores"]
+        if own is not None:
+            data = [s for s in data if s["customer_id"] in own]
         sources.append("/api/ai/scores")
         for s in data[:3]:
             factor = s["top_factors"][0] if s["top_factors"] else None
@@ -419,7 +458,7 @@ def chat(conn, message: str, bank_id: int | None = None) -> dict:
             answer += f" {len(own)} of {len(data)} subjects currently have live alerts."
 
     elif intent == "explain":
-        subject = _find_subject(conn, message)
+        subject = _find_subject(conn, message, own)
         if not subject:
             return {
                 "intent": intent,
@@ -428,13 +467,15 @@ def chat(conn, message: str, bank_id: int | None = None) -> dict:
                 "bullets": [],
                 "sources": [],
             }
-        data = scores(conn)["scores"]
+        data = [s for s in scores(conn)["scores"] if own is None or s["customer_id"] in own]
         row = next((s for s in data if s["customer_id"] == subject["id"]), None)
         alerts = rows(
             conn.execute(
                 "SELECT rule_code, title, severity, score, narrative FROM alerts WHERE customer_id = ? "
-                "AND status NOT IN ('cleared','dismissed') ORDER BY score DESC",
-                (subject["id"],),
+                "AND status NOT IN ('cleared','dismissed') "
+                + ("AND bank_id = ? " if bank_id else "")
+                + "ORDER BY score DESC",
+                (subject["id"], bank_id) if bank_id else (subject["id"],),
             )
         )
         sources += ["/api/ai/scores", "alerts"]
@@ -453,20 +494,23 @@ def chat(conn, message: str, bank_id: int | None = None) -> dict:
         )
 
     elif intent == "rfi":
-        subject = _find_subject(conn, message)
+        subject = _find_subject(conn, message, own)
+        scope_sql = " AND a.bank_id = ?" if bank_id else ""
         alert = None
         if subject:
             alert = conn.execute(
                 "SELECT a.*, c.token AS customer_token, c.pan_masked, c.display_name AS customer_name "
-                "FROM alerts a JOIN customers c ON c.id = a.customer_id WHERE a.customer_id = ? "
-                "ORDER BY a.score DESC LIMIT 1",
-                (subject["id"],),
+                "FROM alerts a JOIN customers c ON c.id = a.customer_id WHERE a.customer_id = ?" + scope_sql +
+                " ORDER BY a.score DESC LIMIT 1",
+                (subject["id"], bank_id) if bank_id else (subject["id"],),
             ).fetchone()
         if not alert:
             alert = conn.execute(
                 "SELECT a.*, c.token AS customer_token, c.pan_masked, c.display_name AS customer_name "
-                "FROM alerts a JOIN customers c ON c.id = a.customer_id WHERE a.status NOT IN ('cleared','dismissed') "
-                "ORDER BY a.score DESC LIMIT 1"
+                "FROM alerts a JOIN customers c ON c.id = a.customer_id "
+                "WHERE a.status NOT IN ('cleared','dismissed')" + scope_sql +
+                " ORDER BY a.score DESC LIMIT 1",
+                (bank_id,) if bank_id else (),
             ).fetchone()
         if not alert:
             return {"intent": intent, "answer": "There is no live case to draft an RFI from.",
@@ -479,9 +523,14 @@ def chat(conn, message: str, bank_id: int | None = None) -> dict:
         answer = f"Here is a Section 12A draft for {alert['customer_name']}. Review before submission."
 
     elif intent == "portfolio":
-        banks = rows(conn.execute("SELECT code, name, threshold_version FROM banks"))
-        alerts = rows(conn.execute("SELECT severity, status FROM alerts"))
-        txns = conn.execute("SELECT COUNT(*) c FROM transactions").fetchone()["c"]
+        if bank_id:
+            banks = rows(conn.execute("SELECT code, name, threshold_version FROM banks WHERE id = ?", (bank_id,)))
+            alerts = rows(conn.execute("SELECT severity, status FROM alerts WHERE bank_id = ?", (bank_id,)))
+            txns = conn.execute("SELECT COUNT(*) c FROM transactions WHERE bank_id = ?", (bank_id,)).fetchone()["c"]
+        else:
+            banks = rows(conn.execute("SELECT code, name, threshold_version FROM banks"))
+            alerts = rows(conn.execute("SELECT severity, status FROM alerts"))
+            txns = conn.execute("SELECT COUNT(*) c FROM transactions").fetchone()["c"]
         sources += ["/api/admin/overview", "alerts", "transactions"]
         live = [a for a in alerts if a["status"] not in ("cleared", "dismissed")]
         bullets = [
@@ -511,7 +560,14 @@ def chat(conn, message: str, bank_id: int | None = None) -> dict:
             answer = "Thresholds are configured per institution; open a bank portal to inspect them."
 
     elif intent == "privacy":
-        consents = rows(conn.execute("SELECT purpose, granted FROM consents"))
+        consents = rows(
+            conn.execute(
+                "SELECT purpose, granted FROM consents WHERE customer_id IN "
+                "(SELECT customer_id FROM vault_kyc WHERE bank_id = ?)" if bank_id
+                else "SELECT purpose, granted FROM consents"
+            , (bank_id,) if bank_id else ()
+            )
+        )
         cross_off = sum(1 for c in consents if c["purpose"] == "cross_bank_risk_scoring" and not c["granted"])
         marketing_on = sum(1 for c in consents if c["purpose"] == "marketing" and c["granted"])
         sources.append("consents")

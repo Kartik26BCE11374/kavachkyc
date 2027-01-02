@@ -21,6 +21,9 @@ from starlette.responses import JSONResponse
 from . import crypto
 from .db import rows, session
 
+DEMO_MODE = os.environ.get("KAVACH_DEMO_MODE", "1") != "0"
+MAX_BODY_BYTES = int(os.environ.get("KAVACH_MAX_BODY_BYTES", str(256 * 1024)))
+
 LOGIN_WINDOW_SECONDS = 60
 LOGIN_MAX_ATTEMPTS = 8
 LOCKOUT_AFTER_FAILURES = 5
@@ -53,6 +56,7 @@ HEADERS = {
     "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
 }
 
+_api_hits: dict[str, deque] = {}
 _login_hits: dict[str, deque] = {}
 _register_hits: dict[str, deque] = {}
 _failures: dict[str, list[float]] = {}
@@ -115,6 +119,21 @@ def login_guard(ip: str, email: str, consume: bool = True) -> tuple[bool, str | 
     return True, None
 
 
+def api_guard(bucket: str, ip: str, limit: int, window: int = 60) -> tuple[bool, str | None]:
+    """Per-route sliding window for the expensive or spam-prone public endpoints."""
+    now = time.time()
+    key = f"{bucket}:{ip}"
+    hits = _api_hits.setdefault(key, deque())
+    while hits and now - hits[0] > window:
+        hits.popleft()
+    if len(hits) >= limit:
+        _counters["blocked"] += 1
+        record_event("rate_limit.api", "medium", None, ip, {"bucket": bucket, "window_seconds": window})
+        return False, "Too many requests — slow down and retry shortly."
+    hits.append(now)
+    return True, None
+
+
 def registration_guard(ip: str) -> tuple[bool, str | None]:
     """Cap self-registration per address at five new accounts per ten minutes.
 
@@ -149,6 +168,16 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         started = time.perf_counter()
         ip = client_ip(request)
         _counters["requests"] += 1
+        declared = request.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+            _counters["blocked"] += 1
+            record_event("request.too_large", "medium", None, ip,
+                         {"bytes": int(declared), "path": request.url.path})
+            return JSONResponse(
+                {"detail": {"code": "body_too_large", "message": "Request body is too large"}},
+                status_code=413,
+                headers=HEADERS,
+            )
         try:
             response = await call_next(request)
         except Exception:
@@ -198,7 +227,7 @@ def posture() -> dict:
         token_columns = sum(
             1
             for table in ("customers", "vault_kyc", "transactions", "nur")
-            for col in rows(conn.execute(f"SELECT name FROM pragma_table_info('{table}')"))
+            for col in rows(conn.execute("SELECT name FROM pragma_table_info(?)", (table,)))
             if "token" in col["name"]
         )
         sec_events = conn.execute("SELECT COUNT(*) c FROM security_events").fetchone()["c"]

@@ -6,11 +6,13 @@ least once, while several customers stay clean (false-positive control).
 
 from __future__ import annotations
 
+import secrets as _secrets
+
 import json
 import random
 from datetime import datetime, timedelta
 
-from . import crypto, face
+from . import crypto, security, face
 from .db import connect, init_db, session
 from .risk import DEFAULT_THRESHOLDS, rebuild_alerts
 
@@ -257,6 +259,11 @@ def seed() -> None:
              _iso(NOW - timedelta(days=430))),
         )
 
+    # Test accounts are a deployment decision, not a constant. In demo mode everybody
+    # shares one documented password; with KAVACH_DEMO_MODE=0 each seeded identity gets a
+    # random secret instead, so no well-known administrator login survives into a real
+    # deployment. The accounts can also be removed outright (see README "before production").
+    demo_password = "demo1234" if security.DEMO_MODE else _secrets.token_urlsafe(24)
     officers = [
         ("HDFC", "Rohan Mehta", "officer@hdfcbank.in", "Principal Officer"),
         ("ICICI", "Neha Kulkarni", "officer@icicibank.in", "Principal Officer"),
@@ -267,13 +274,13 @@ def seed() -> None:
         "INSERT INTO officers (bank_id, name, email, password_hash, role) VALUES (?,?,?,?,?)",
         [
             (conn.execute("SELECT id FROM banks WHERE code=?", (code,)).fetchone()["id"],
-             name, email, crypto.hash_password("demo1234"), role)
+             name, email, crypto.hash_password(demo_password), role)
             for code, name, email, role in officers
         ],
     )
     conn.execute(
         "INSERT INTO admins (name, email, password_hash, role) VALUES (?,?,?,?)",
-        ("A. Krishnan", "admin@fiu.gov.in", crypto.hash_password("demo1234"), "FIU-IND Oversight"),
+        ("A. Krishnan", "admin@fiu.gov.in", crypto.hash_password(demo_password), "FIU-IND Oversight"),
     )
 
     bank_code_by_id = {r["id"]: r["code"] for r in conn.execute("SELECT id, code FROM banks")}
@@ -285,7 +292,7 @@ def seed() -> None:
             "city, onboarded_at, password_hash) VALUES (?,?,?,?,?,?,?,?,?)",
             (token, name, crypto.mask_pan(pan), crypto.mask_mobile(mobile),
              crypto.mask_email(email), email, city, _iso(NOW - timedelta(days=rng.randint(200, 1500))),
-             crypto.hash_password("demo1234")),
+             crypto.hash_password(demo_password)),
         )
         cid = cur.lastrowid
 
