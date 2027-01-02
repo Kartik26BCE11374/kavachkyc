@@ -10,7 +10,7 @@ import json
 import random
 from datetime import datetime, timedelta
 
-from . import crypto
+from . import crypto, face
 from .db import connect, init_db, session
 from .risk import DEFAULT_THRESHOLDS, rebuild_alerts
 
@@ -460,7 +460,6 @@ def _seed_security_events() -> None:
 
 def _seed_perimeter_and_ckyc() -> None:
     """Allow-list baseline + one CKYC record so the consortium views are not empty."""
-    from . import crypto
 
     now = _iso(NOW)
     with session() as conn:
@@ -508,7 +507,7 @@ def _seed_perimeter_and_ckyc() -> None:
                 "INSERT INTO face_templates (subject_type, subject_id, template, algorithm, enrolled_at, "
                 "last_verified_at, verify_count, fail_count, active) VALUES ('customer', ?, ?, 'dhash64', ?, ?, 3, 0, 1) "
                 "ON CONFLICT(subject_type, subject_id) DO NOTHING",
-                (rahul["id"], "8f1c3a5d7e9b2046", _iso(NOW - timedelta(days=21)), now),
+                (rahul["id"], face.demo_template("rahul.verma@example.com"), _iso(NOW - timedelta(days=21)), now),
             )
 
 

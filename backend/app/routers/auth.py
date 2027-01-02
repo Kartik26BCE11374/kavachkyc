@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import re
 import time
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -10,6 +12,17 @@ from ..db import rows, session
 from ..deps import current_user
 
 FACE_CHALLENGE_TTL = 300
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$", re.IGNORECASE)
+
+# New customers start with the purposes that keep their accounts running and leave the
+# optional ones off, so the consent screen reflects a real DPDP default rather than a blanket yes.
+DEFAULT_CONSENTS = {
+    "kyc_verification": 1,
+    "regulatory_reporting": 1,
+    "data_retention_extended": 1,
+    "cross_bank_risk_scoring": 0,
+    "marketing": 0,
+}
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -18,6 +31,88 @@ class LoginBody(BaseModel):
     email: str
     password: str
     portal: str = "customer"
+
+
+class RegisterBody(BaseModel):
+    name: str = ""
+    email: str = ""
+    password: str = ""
+    mobile: str = ""
+    pan: str = ""
+    city: str | None = None
+
+
+@router.post("/register", status_code=201)
+def register(body: RegisterBody, request: Request):
+    ip = security.client_ip(request)
+    allowed, reason = security.registration_guard(ip)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=reason)
+
+    name = " ".join(body.name.split())[:80]
+    email = body.email.strip().lower()
+    mobile = re.sub(r"\D", "", body.mobile or "")
+    city = " ".join((body.city or "").split())[:60] or None
+    pan = (body.pan or "").strip().upper()
+
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="Enter the name on your KYC record")
+    if not EMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail="Enter a valid email address")
+    if len(body.password) < 8:
+        raise HTTPException(status_code=400, detail="Use at least 8 characters for the password")
+    if len(mobile) != 10:
+        raise HTTPException(status_code=400, detail="Enter your 10-digit mobile number")
+    if not re.match(r"^[A-Z]{5}[0-9]{4}[A-Z]$", pan):
+        raise HTTPException(status_code=400, detail="PAN should look like ABCDE1234F")
+
+    now = datetime.utcnow().isoformat(timespec="seconds")
+    with session() as conn:
+        if conn.execute("SELECT 1 FROM customers WHERE lower(email) = ?", (email,)).fetchone():
+            raise HTTPException(status_code=409, detail="An account already exists for this email — sign in instead")
+        staff = conn.execute(
+            "SELECT 1 FROM officers WHERE lower(email) = ? UNION SELECT 1 FROM admins WHERE lower(email) = ?",
+            (email, email),
+        ).fetchone()
+        if staff:
+            raise HTTPException(status_code=409, detail="This email belongs to a bank or FIU-IND account")
+
+        token = crypto.tokenize(email, "customer")
+        cur = conn.execute(
+            "INSERT INTO customers (token, display_name, pan_masked, mobile_masked, email_masked, email, "
+            "city, onboarded_at, password_hash) VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                token,
+                name,
+                crypto.mask_pan(pan),
+                crypto.mask_mobile(mobile),
+                crypto.mask_email(email),
+                email,
+                city,
+                now,
+                crypto.hash_password(body.password),
+            ),
+        )
+        customer_id = cur.lastrowid
+        for purpose, granted in DEFAULT_CONSENTS.items():
+            conn.execute(
+                "INSERT INTO consents (customer_id, purpose, granted, updated_at) VALUES (?,?,?,?)",
+                (customer_id, purpose, granted, now),
+            )
+
+    security.note_registration(ip)
+    claims = {"role": "customer", "sub": customer_id, "name": name, "token": token, "email": email}
+    audit.log(email, "customer", "customer.registered", f"customer:{customer_id}",
+              {"ip": ip, "city": city, "next": "face_enroll"})
+    security.record_event("customer.registered", "medium", email, ip, {"customer": customer_id})
+
+    return {
+        "stage": "face",
+        "challenge": crypto.issue_session({**claims, "stage": "face"}, ttl=FACE_CHALLENGE_TTL),
+        "face": face.status("customer", customer_id),
+        "user": claims,
+        "ip": ip,
+    }
 
 
 @router.post("/login")
@@ -94,26 +189,21 @@ def login(body: LoginBody, request: Request):
         security.note_login(email, ip, False)
         raise HTTPException(status_code=401, detail="Invalid credentials for this portal")
 
-    privileged = claims["role"] in access.PRIVILEGED
-    if not privileged:
-        # A privileged password only buys a challenge; its failure count is cleared by the face step.
-        security.note_login(email, ip, True)
+    # A correct password never mints a session on its own: every portal steps up to a face
+    # check, and the failure counter is only cleared once that check passes.
+    status = face.status(claims["role"], claims["sub"])
+    challenge = crypto.issue_session({**claims, "stage": "face"}, ttl=FACE_CHALLENGE_TTL)
+    audit.log(claims["email"], claims["role"], "auth.password", f"{body.portal}:{claims['sub']}",
+              {"ip": ip, "portal": body.portal,
+               "next": "face_verify" if status["enrolled"] else "face_enroll"})
+    return {
+        "stage": "face",
+        "challenge": challenge,
+        "face": status,
+        "user": claims,
+        "ip": ip,
+    }
 
-    if privileged:
-        challenge = crypto.issue_session({**claims, "stage": "face"}, ttl=FACE_CHALLENGE_TTL)
-        audit.log(claims["email"], claims["role"], "auth.password", f"{body.portal}:{claims['sub']}",
-                  {"ip": ip, "portal": body.portal, "next": "face"})
-        return {
-            "stage": "face",
-            "challenge": challenge,
-            "face": face.status(claims["role"], claims["sub"]),
-            "user": claims,
-            "ip": ip,
-        }
-
-    audit.log(claims["email"], claims["role"], "auth.login", f"{body.portal}:{claims['sub']}",
-              {"ip": ip, "portal": body.portal})
-    return {"token": crypto.issue_session(claims), "user": claims}
 
 
 class FaceBody(BaseModel):
@@ -126,19 +216,22 @@ def _open_challenge(body: FaceBody, request: Request) -> tuple[dict, str]:
     claims = crypto.read_session(body.challenge)
     if not claims or claims.get("stage") != "face":
         raise HTTPException(status_code=401, detail="Face challenge expired — sign in again")
-    if claims.get("role") not in access.PRIVILEGED:
-        raise HTTPException(status_code=403, detail="Face verification is not used by this portal")
+    role = claims.get("role")
+    if role not in ("customer", *access.PRIVILEGED):
+        raise HTTPException(status_code=403, detail="Unknown portal for face verification")
     ip = security.client_ip(request)
-    access.bootstrap_owner(ip)
-    ip_ok, reason = access.allowed(ip, claims["role"])
-    if not ip_ok:
-        raise HTTPException(
-            status_code=403,
-            detail={"code": "ip_blocked", "message": "This address is not on the portal allow list",
-                    "ip": ip, "portal": claims["role"], "reason": reason,
-                    "pending": bool(access.pending_for(ip))},
-        )
-    allowed, message = security.login_guard(ip, claims["email"])
+    if role in access.PRIVILEGED:
+        access.bootstrap_owner(ip)
+        ip_ok, reason = access.allowed(ip, role)
+        if not ip_ok:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "ip_blocked", "message": "This address is not on the portal allow list",
+                        "ip": ip, "portal": role, "reason": reason,
+                        "pending": bool(access.pending_for(ip))},
+            )
+    # Enforce the window without spending a second slot — this is the same sign-in attempt.
+    allowed, message = security.login_guard(ip, claims["email"], consume=False)
     if not allowed:
         raise HTTPException(status_code=429, detail=message)
     return claims, ip

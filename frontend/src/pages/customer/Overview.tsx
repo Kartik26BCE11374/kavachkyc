@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Fingerprint,
   KeyRound,
+  Landmark,
   Lock,
   RefreshCw,
   ShieldCheck,
@@ -103,6 +104,19 @@ export function CustomerOverview() {
 
       <div className="grid gap-5 xl:grid-cols-[1.55fr_1fr]">
         <Panel title="Your KYC across banks" subtitle="Masked view — full attributes stay inside each bank's vault">
+          {links.length === 0 && (
+            <div className="rounded-xl border border-dashed border-[var(--line-strong)] bg-white/[0.02] px-5 py-8 text-center">
+              <div className="mx-auto grid h-10 w-10 place-items-center rounded-xl border border-[var(--line)] bg-white/[0.04] text-[var(--muted)]">
+                <Landmark size={16} />
+              </div>
+              <div className="mt-3 text-[13px] font-semibold">No bank has linked your token yet</div>
+              <p className="mx-auto mt-1 max-w-[420px] text-[11.5px] leading-relaxed text-[var(--muted)]">
+                Give your token <span className="mono text-[var(--text)]">{profile.token}</span> to a participating bank
+                when you open or refresh an account. The bank sends only the masked KYC view back here — your
+                documents never leave its vault.
+              </p>
+            </div>
+          )}
           <div className="space-y-3">
             {links.map((l: any) => {
               const pct = l.days_to_expiry === null ? 0 : Math.max(0, Math.min(100, (l.days_to_expiry / 365) * 100));

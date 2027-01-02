@@ -25,6 +25,8 @@ LOGIN_WINDOW_SECONDS = 60
 LOGIN_MAX_ATTEMPTS = 8
 LOCKOUT_AFTER_FAILURES = 5
 LOCKOUT_SECONDS = 300
+REGISTER_WINDOW_SECONDS = 600
+REGISTER_MAX = 5
 
 CSP = (
     "default-src 'self'; "
@@ -52,6 +54,7 @@ HEADERS = {
 }
 
 _login_hits: dict[str, deque] = {}
+_register_hits: dict[str, deque] = {}
 _failures: dict[str, list[float]] = {}
 _traffic: deque = deque(maxlen=250)
 _counters = {"requests": 0, "blocked": 0, "errors": 0, "started_at": time.time()}
@@ -87,8 +90,12 @@ def note_failure(email: str) -> int:
     return max(0, LOCKOUT_AFTER_FAILURES - len(_failures[email]))
 
 
-def login_guard(ip: str, email: str) -> tuple[bool, str | None]:
-    """Sliding-window throttle plus per-identity lockout."""
+def login_guard(ip: str, email: str, consume: bool = True) -> tuple[bool, str | None]:
+    """Sliding-window throttle plus per-identity lockout.
+
+    ``consume=False`` enforces the window without spending a slot, so the face step of
+    one sign-in does not cost a second attempt.
+    """
     now = time.time()
     window = _login_hits.setdefault(ip, deque())
     while window and now - window[0] > LOGIN_WINDOW_SECONDS:
@@ -103,8 +110,29 @@ def login_guard(ip: str, email: str) -> tuple[bool, str | None]:
     if len(recent_fails) >= LOCKOUT_AFTER_FAILURES:
         _counters["blocked"] += 1
         return False, "Account temporarily locked after repeated failures. Try again in 5 minutes."
-    window.append(now)
+    if consume:
+        window.append(now)
     return True, None
+
+
+def registration_guard(ip: str) -> tuple[bool, str | None]:
+    """Cap self-registration per address at five new accounts per ten minutes.
+
+    Only completed registrations are counted, so a mistyped field does not burn a slot.
+    """
+    now = time.time()
+    window = _register_hits.setdefault(ip, deque())
+    while window and now - window[0] > REGISTER_WINDOW_SECONDS:
+        window.popleft()
+    if len(window) >= REGISTER_MAX:
+        _counters["blocked"] += 1
+        record_event("rate_limit.register", "high", None, ip, {"window_seconds": REGISTER_WINDOW_SECONDS})
+        return False, "Too many registrations from this address. Try again later."
+    return True, None
+
+
+def note_registration(ip: str) -> None:
+    _register_hits.setdefault(ip, deque()).append(time.time())
 
 
 def note_login(email: str, ip: str, success: bool) -> None:
@@ -272,9 +300,10 @@ def posture() -> dict:
         },
         {
             "id": "face",
-            "title": "Face verification gates privileged sessions",
+            "title": "Face verification gates every portal session",
             "status": "pass" if faces else "warn",
-            "detail": f"{faces} enrolled face template(s); a bank or FIU session cannot open without a match.",
+            "detail": f"{faces} enrolled face template(s); no portal mints a session without a match — "
+                      "customers enrol their face during registration.",
             "control": "dHash template match + liveness",
         },
         {

@@ -41,6 +41,27 @@ def hamming(a: str, b: str) -> int:
     return bin(int(a, 16) ^ int(b, 16)).count("1")
 
 
+def _to_int32(value: float) -> int:
+    n = int(value) & 0xFFFFFFFF
+    return n - 0x100000000 if n >= 0x80000000 else n
+
+
+def demo_template(seed: str) -> str:
+    """Mirror of demoHash() in frontend/src/lib/face.ts, for camera-less demo captures.
+
+    JavaScript bitwise operators work on int32 and the FNV multiply overflows into a
+    float64, so the arithmetic has to be reproduced exactly — a plain modulo-2^32
+    version yields a different template and the demo capture never matches.
+    """
+    h1 = float(0x811C9DC5)
+    h2 = 0x1000193
+    for i, ch in enumerate(seed):
+        code = ord(ch)
+        h1 = float(_to_int32(h1) ^ code) * 0x01000193
+        h2 = (h2 + code * (i + 7)) & 0xFFFFFFFF
+    return f"{int(h1) & 0xFFFFFFFF:08x}{h2:08x}"[:16]
+
+
 def enrolled(subject_type: str, subject_id: int) -> dict | None:
     with session() as conn:
         rec = conn.execute(

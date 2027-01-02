@@ -15,6 +15,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Send,
+  UserPlus,
   UserRound,
   Zap,
 } from "lucide-react";
@@ -68,6 +69,10 @@ export function Login() {
   const [reqForm, setReqForm] = useState({ name: "", email: "", bank_code: "", reason: "" });
   const [reqState, setReqState] = useState<"idle" | "sending" | "sent" | "approved">("idle");
   const [reqError, setReqError] = useState<string | null>(null);
+  const [mode, setMode] = useState<"signin" | "register">("signin");
+  const [reg, setReg] = useState({ name: "", email: "", mobile: "", city: "", pan: "", password: "", confirm: "" });
+  const [regError, setRegError] = useState<string | null>(null);
+  const [regBusy, setRegBusy] = useState(false);
 
   useEffect(() => {
     api("/api/auth/demo-accounts").then(setDemo).catch(() => {});
@@ -127,6 +132,37 @@ export function Login() {
           : e.message || "Face verification failed",
       );
       throw err;
+    }
+  };
+
+  const submitRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegError(null);
+    if (reg.password !== reg.confirm) {
+      setRegError("The two passwords do not match");
+      return;
+    }
+    setRegBusy(true);
+    try {
+      const res = await api<{ challenge: string; face: FaceChallenge["face"]; user: User; ip: string }>(
+        "/api/auth/register",
+        {
+          body: {
+            name: reg.name,
+            email: reg.email,
+            password: reg.password,
+            mobile: reg.mobile,
+            city: reg.city || null,
+            pan: reg.pan,
+          },
+        }
+      );
+      setFace({ stage: "face", challenge: res.challenge, face: res.face, user: res.user, ip: res.ip || "" });
+      setError(null);
+    } catch (err) {
+      setRegError((err as ApiError).message || "Could not create the account");
+    } finally {
+      setRegBusy(false);
     }
   };
 
@@ -242,9 +278,13 @@ export function Login() {
             <span className="text-[15px] font-bold">KavachKYC</span>
           </div>
 
-          <h2 className="text-[22px] font-semibold tracking-tight">Sign in to your portal</h2>
+          <h2 className="text-[22px] font-semibold tracking-tight">
+            {mode === "register" ? "Create your KavachKYC account" : "Sign in to your portal"}
+          </h2>
           <p className="mt-1 text-[12.5px] text-[var(--muted)]">
-            Each portal is a separate trust boundary with its own role guard.
+            {mode === "register"
+              ? "Register once, enrol your face, then see your masked KYC across every bank you link."
+              : "Each portal is a separate trust boundary with its own role guard."}
           </p>
 
           <div className="mt-5 grid grid-cols-3 gap-1.5">
@@ -276,7 +316,12 @@ export function Login() {
                     {face.face.enrolled ? "Verify it is you" : "Enrol your face"}
                   </div>
                   <div className="mono text-[10.5px] text-[var(--muted)]">
-                    {face.user.email} · {face.face.enrolled ? "template on file" : "first sign-in"}
+                    {face.user.email} ·{" "}
+                    {face.face.enrolled
+                      ? "template on file"
+                      : mode === "register"
+                        ? "new account · enrolment"
+                        : "first sign-in"}
                   </div>
                 </div>
                 <button
@@ -285,6 +330,10 @@ export function Login() {
                   onClick={() => {
                     setFace(null);
                     setError(null);
+                    if (mode === "register") {
+                      setMode("signin");
+                      setReg({ name: "", email: "", mobile: "", city: "", pan: "", password: "", confirm: "" });
+                    }
                   }}
                 >
                   Cancel
@@ -299,7 +348,9 @@ export function Login() {
               />
               <p className="mt-3 flex items-start gap-1.5 text-[10.5px] leading-relaxed text-[var(--muted)]">
                 <ScanFace size={11} className="mt-0.5 shrink-0" />
-                A password alone cannot open this portal. The session is only minted after the face step.
+                {face.face.enrolled
+                  ? "A password alone cannot open this portal. The session is only minted after the face step."
+                  : "Your face is turned into a 64-bit template now and matched on every future sign-in. No photograph leaves this device."}
               </p>
             </div>
           ) : blocked ? (
@@ -387,10 +438,128 @@ export function Login() {
                 Back to sign in
               </button>
             </div>
+          ) : mode === "register" ? (
+            <form onSubmit={submitRegister} className="mt-4 space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block">
+                  <span className="label">Full name</span>
+                  <input
+                    className="input"
+                    value={reg.name}
+                    onChange={(e) => setReg({ ...reg, name: e.target.value })}
+                    placeholder="Asha Menon"
+                    autoComplete="name"
+                    required
+                  />
+                </label>
+                <label className="block">
+                  <span className="label">Mobile</span>
+                  <input
+                    className="input"
+                    value={reg.mobile}
+                    onChange={(e) => setReg({ ...reg, mobile: e.target.value })}
+                    placeholder="9845012345"
+                    inputMode="numeric"
+                    autoComplete="tel"
+                    minLength={10}
+                    maxLength={10}
+                    required
+                  />
+                </label>
+              </div>
+              <label className="block">
+                <span className="label">Email</span>
+                <input
+                  className="input"
+                  type="email"
+                  value={reg.email}
+                  onChange={(e) => setReg({ ...reg, email: e.target.value })}
+                  placeholder="you@example.com"
+                  autoComplete="email"
+                  required
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block">
+                  <span className="label">City</span>
+                  <input
+                    className="input"
+                    value={reg.city}
+                    onChange={(e) => setReg({ ...reg, city: e.target.value })}
+                    placeholder="Bengaluru"
+                    autoComplete="address-level2"
+                  />
+                </label>
+                <label className="block">
+                  <span className="label">PAN</span>
+                  <input
+                    className="input mono uppercase"
+                    value={reg.pan}
+                    onChange={(e) => setReg({ ...reg, pan: e.target.value.toUpperCase() })}
+                    placeholder="ABCDE1234F"
+                    maxLength={10}
+                    pattern="[A-Z]{5}[0-9]{4}[A-Z]"
+                    title="Ten characters, like ABCDE1234F"
+                    required
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block">
+                  <span className="label">Password</span>
+                  <input
+                    className="input"
+                    type={show ? "text" : "password"}
+                    value={reg.password}
+                    onChange={(e) => setReg({ ...reg, password: e.target.value })}
+                    autoComplete="new-password"
+                    minLength={8}
+                    required
+                  />
+                </label>
+                <label className="block">
+                  <span className="label">Confirm</span>
+                  <input
+                    className="input"
+                    type={show ? "text" : "password"}
+                    value={reg.confirm}
+                    onChange={(e) => setReg({ ...reg, confirm: e.target.value })}
+                    autoComplete="new-password"
+                    minLength={8}
+                    required
+                  />
+                </label>
+              </div>
+              <p className="text-[10.5px] leading-relaxed text-[var(--muted)]">
+                Only masks leave this form: the PAN is stored as XXXXXX{reg.pan.slice(-4) || "----"} and your email as
+                a token. The next step is the camera, which enrols your face template.
+              </p>
+
+              {regError && (
+                <div className="rounded-lg border border-[rgba(251,113,133,0.35)] bg-[rgba(251,113,133,0.1)] px-3 py-2 text-[11.5px] text-[#fda4af]">
+                  {regError}
+                </div>
+              )}
+
+              <button type="submit" disabled={regBusy} className="btn btn-primary w-full py-2.5">
+                {regBusy ? "Creating account…" : "Register and enrol face"}
+                {!regBusy && <ScanFace size={15} />}
+              </button>
+              <button
+                type="button"
+                className="w-full text-[11px] text-[var(--muted)] underline-offset-2 hover:text-[var(--text)] hover:underline"
+                onClick={() => {
+                  setMode("signin");
+                  setRegError(null);
+                }}
+              >
+                I already have an account — sign in
+              </button>
+            </form>
           ) : (
             <form onSubmit={submit} className="mt-4 space-y-3">
             <label className="block">
-              <span className="label">Work email</span>
+              <span className="label">Email</span>
               <input
                 className="input"
                 type="email"
@@ -432,6 +601,19 @@ export function Login() {
               {busy ? "Verifying…" : "Continue"}
               {!busy && <ArrowRight size={15} />}
             </button>
+            {portal === "customer" && (
+              <button
+                type="button"
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#22d3ee]/35 bg-[#22d3ee]/[0.07] py-2 text-[11.5px] font-medium text-[#67e8f9] transition hover:bg-[#22d3ee]/15"
+                onClick={() => {
+                  setMode("register");
+                  setRegError(null);
+                  setReg({ name: "", email: "", mobile: "", city: "", pan: "", password: "", confirm: "" });
+                }}
+              >
+                <UserPlus size={13} /> New customer? Register here
+              </button>
+            )}
             {portal !== "customer" && (
               <button
                 type="button"

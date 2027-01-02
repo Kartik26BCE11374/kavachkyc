@@ -41,6 +41,7 @@ curl -s -X POST localhost:12000/api/auth/login -H 'Content-Type: application/jso
 | Pub/sub bus + transaction simulator | `backend/app/live.py` |
 | Security middleware, headers, traffic monitor | `backend/app/security.py` |
 | Network allow list + access requests (privileged portals) | `backend/app/access.py` |
+| Self-registration endpoint + two-step login/face stage | `backend/app/routers/auth.py` |
 | Face templates: dHash enrolment, Hamming matching | `backend/app/face.py` |
 | Central CKYC record (submit → CERSAI number → verify) | `backend/app/ckyc.py` |
 | Deterministic demo dataset | `backend/app/seed.py` |
@@ -58,22 +59,31 @@ pages under `src/pages/{customer,bank,admin}` plus `Logs.tsx`.
 - **Privileged routes inherit two gates.** `bank_only` / `admin_only` come from `deps.require()`, which runs
   role → `require_face` (`fv` claim freshness) → `require_ip` (`access.allowed`). Never hand-roll a guard
   for those portals or the perimeter silently disappears.
-- **Privileged logins are two-step.** `POST /api/auth/login` for `bank`/`admin` returns
-  `{"stage":"face","challenge":…}` and no session; the session is minted by `/api/auth/face/verify`
-  (or `/face/enroll` on first sign-in). Scripted checks must finish that step, and the face template for a
-  demo account is `demoHash(email)` from `frontend/src/lib/face.ts`.
+- **Every login is two-step.** `POST /api/auth/login` returns `{"stage":"face","challenge":…}` for all three
+  portals and never a session; the session is minted by `/api/auth/face/verify` (or `/face/enroll` when
+  `face.enrolled` is false). Scripted checks must finish that step. The template a camera-less demo capture
+  sends is `demoHash(email)` from `frontend/src/lib/face.ts`; `face.demo_template()` is the exact Python
+  mirror — use it for scripted sign-ins and keep the two in step (JS int32/float64 semantics matter).
+- **Customers self-register, then enrol.** `POST /api/auth/register` takes name, email, password, 10-digit
+  mobile, PAN and optional city, stores only masks (`pan_masked`, `mobile_masked`, `email_masked`), seeds the
+  DPDP consent defaults in `auth.DEFAULT_CONSENTS` (KYC / regulatory reporting / retention on, cross-bank
+  scoring and marketing off), and returns the same `stage: "face"` challenge. No session exists until that
+  enrolment lands, so `customers.password_hash` alone never gets anyone in. Registration is throttled to five
+  completed accounts per address per ten minutes (`security.registration_guard` / `note_registration`) and
+  rejects emails that already belong to a bank or FIU-IND login.
 - **Face templates are hashes, never images.** Keep the client-side reduction (`lib/face.ts`) and the
   16-hex validation in `face.py`; do not start accepting frames server-side.
 - **A failed face is a failed credential.** `face_verify` calls `security.note_failure(email)`, so five bad
   frames lock the identity exactly like five bad passwords; `security.login_guard` also runs inside
   `_open_challenge`. Face freshness defaults to 2 h (`KAVACH_FACE_TTL`) and `lib/face.ts` mirrors that
   number for the badge countdown — change both together.
-- **The customer portal is password-only by design.** Face capture belongs to privileged sign-in and to the
-  CKYC submission, not to the subject's own masked view.
+- **The customer portal is face-gated too.** Since self-registration, a customer's masked view opens only
+  after the face step, and the CKYC submission re-uses the same template.
 - **The allow list keys on the proxy-reported address.** `security.client_ip` reads the first
   `X-Forwarded-For` hop; tests should set that header instead of trying to bind a real interface.
 - **Reseeding clears the allow list and face templates.** The first privileged sign-in after a reseed
-  re-enrols the caller's address as `system:bootstrap`, so local demos keep working.
+  re-enrols the caller's address as `system:bootstrap`, so local demos keep working. Seeded templates use
+  `face.demo_template(email)`, so the "Use demo template" button in `FaceCapture` matches them.
 - **The perimeter stores the address, not the workstation.** A rebuilt container hands the caller a new
   NAT address, so the gate answers `403 ip_blocked` and the sign-in screen offers the request form —
   approve it from `/app/admin/access`, or allow the address directly. Bootstrap does not fire once real
