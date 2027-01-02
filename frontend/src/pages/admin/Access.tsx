@@ -18,6 +18,8 @@ import { useApi } from "../../lib/hooks";
 import { rel, titleCase } from "../../lib/format";
 import { Empty, Panel, Spinner, Stat, useToast } from "../../components/ui";
 
+const scopeLabel = (portal: string) => (portal === "all" ? "bank + FIU-IND" : portal === "bank" ? "the bank portal" : "the FIU-IND portal");
+
 export function AdminAccess() {
   const { data, loading, reload } = useApi<any>("/api/admin/access");
   const toast = useToast();
@@ -36,7 +38,7 @@ export function AdminAccess() {
     setBusy("add");
     try {
       await api("/api/admin/access/allowlist", { body: form });
-      toast.push(`${form.cidr} can now open the ${form.portal} portal`, "ok");
+      toast.push(`${form.cidr} can now open ${scopeLabel(form.portal)}`, "ok");
       setForm({ cidr: "", portal: "all", label: "" });
       await reload(true);
     } catch (err) {
