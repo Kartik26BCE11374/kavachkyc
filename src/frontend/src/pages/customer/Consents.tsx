@@ -40,8 +40,8 @@ export function CustomerConsents() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">DPDP Act 2023</p>
-          <h1 className="mt-1 text-[24px] font-semibold tracking-tight">Consent, purpose by purpose</h1>
+          <p className="eyebrow">DPDP Act 2023</p>
+          <h1 className="display mt-2 text-[25px] font-semibold leading-tight tracking-tight sm:text-[30px]">Consent, purpose by purpose</h1>
           <p className="mt-1 max-w-2xl text-[12px] leading-relaxed text-[var(--muted)]">
             Every toggle is a separate lawful basis. Withdrawing cross-bank correlation removes your
             tokenised metadata from multi-bank analysis immediately — each bank still screens your

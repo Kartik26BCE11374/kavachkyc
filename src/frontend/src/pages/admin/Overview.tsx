@@ -14,7 +14,7 @@ import {
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useApi } from "../../lib/hooks";
 import { inrCompact, rel, titleCase } from "../../lib/format";
-import { Panel, Progress, ScoreRing, Spinner, Stat } from "../../components/ui";
+import { BandStat, Panel, Progress, ScoreRing, Spinner, StatBand } from "../../components/ui";
 import { LiveTicker } from "../../components/LiveTicker";
 
 export function AdminOverview() {
@@ -30,8 +30,8 @@ export function AdminOverview() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">Financial Intelligence Unit · India</p>
-          <h1 className="mt-1 flex items-center gap-2 text-[24px] font-semibold tracking-tight">
+          <p className="eyebrow">Financial Intelligence Unit · India</p>
+          <h1 className="display mt-2 flex flex-wrap items-center gap-2.5 text-[25px] font-semibold leading-none tracking-tight sm:text-[30px]">
             <Landmark size={20} className="text-[var(--accent)]" /> Consortium oversight
           </h1>
           <p className="mt-1 max-w-3xl text-[11.5px] leading-relaxed text-[var(--muted)]">
@@ -48,16 +48,30 @@ export function AdminOverview() {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-8">
-        <Stat label="Institutions" value={kpis.participating_banks} sub="live on the fabric" icon={<Building2 size={13} />} />
-        <Stat label="Avg compliance" value={kpis.avg_compliance} sub="weighted score" tone="accent" icon={<Gauge size={13} />} />
-        <Stat label="Open RFIs" value={kpis.open_rfis} sub={`${kpis.overdue_rfis} overdue`} tone={kpis.overdue_rfis ? "critical" : "low"} icon={<FileWarning size={13} />} />
-        <Stat label="Flagged VPAs" value={kpis.flagged_vpas_active} sub={`${kpis.total_vpas_registered} registered`} tone="high" icon={<ListChecks size={13} />} />
-        <Stat label="Critical alerts" value={kpis.critical_alerts} sub={`${kpis.alerts_under_review} under review`} tone="critical" icon={<AlertTriangle size={13} />} />
-        <Stat label="Subjects" value={kpis.customers_onboarded} sub="tokenised identities" icon={<Fingerprint size={13} />} />
-        <Stat label="Txns screened" value={kpis.txns_screened.toLocaleString("en-IN")} sub={inrCompact(kpis.value_screened)} icon={<TrendingUp size={13} />} />
-        <Stat label="PII fields" value={kpis.pii_fields_exposed} sub={`${kpis.pii_check} raw columns`} tone="low" />
-      </div>
+      <StatBand className="hidden 2xl:grid">
+        <BandStat label="Institutions" value={kpis.participating_banks} sub="live on the fabric" icon={<Building2 size={13} />} />
+        <BandStat label="Avg compliance" value={kpis.avg_compliance} sub="weighted score" tone="accent" icon={<Gauge size={13} />} />
+        <BandStat label="Open RFIs" value={kpis.open_rfis} sub={`${kpis.overdue_rfis} overdue`} tone={kpis.overdue_rfis ? "critical" : "low"} icon={<FileWarning size={13} />} />
+        <BandStat label="Flagged VPAs" value={kpis.flagged_vpas_active} sub={`${kpis.total_vpas_registered} registered`} tone="high" icon={<ListChecks size={13} />} />
+        <BandStat label="Critical alerts" value={kpis.critical_alerts} sub={`${kpis.alerts_under_review} under review`} tone="critical" icon={<AlertTriangle size={13} />} />
+        <BandStat label="Subjects" value={kpis.customers_onboarded} sub="tokenised identities" icon={<Fingerprint size={13} />} />
+        <BandStat label="Txns screened" value={kpis.txns_screened.toLocaleString("en-IN")} sub={inrCompact(kpis.value_screened)} icon={<TrendingUp size={13} />} />
+        <BandStat label="PII fields" value={kpis.pii_fields_exposed} sub={`${kpis.pii_check} raw columns`} tone="low" />
+      </StatBand>
+
+      <StatBand className="2xl:hidden">
+        <BandStat label="Institutions" value={kpis.participating_banks} sub="live" icon={<Building2 size={13} />} />
+        <BandStat label="Avg compliance" value={kpis.avg_compliance} sub="weighted" tone="accent" icon={<Gauge size={13} />} />
+        <BandStat label="Open RFIs" value={kpis.open_rfis} sub={`${kpis.overdue_rfis} overdue`} tone={kpis.overdue_rfis ? "critical" : "low"} icon={<FileWarning size={13} />} />
+        <BandStat label="Flagged VPAs" value={kpis.flagged_vpas_active} sub={`${kpis.total_vpas_registered} reg.`} tone="high" icon={<ListChecks size={13} />} />
+      </StatBand>
+
+      <StatBand className="2xl:hidden">
+        <BandStat label="Critical alerts" value={kpis.critical_alerts} sub={`${kpis.alerts_under_review} in review`} tone="critical" icon={<AlertTriangle size={13} />} />
+        <BandStat label="Subjects" value={kpis.customers_onboarded} sub="tokenised" icon={<Fingerprint size={13} />} />
+        <BandStat label="Txns screened" value={kpis.txns_screened.toLocaleString("en-IN")} sub={inrCompact(kpis.value_screened)} icon={<TrendingUp size={13} />} />
+        <BandStat label="PII fields" value={kpis.pii_fields_exposed} sub={`${kpis.pii_check} raw cols`} tone="low" />
+      </StatBand>
 
       <LiveTicker initial={(feed?.events || []).filter((e: any) => e.kind === "txn.ingested")} />
 
@@ -101,7 +115,7 @@ export function AdminOverview() {
           <Panel title="Detection volume · 14 days" subtitle="Consortium-wide">
             <div className="h-[170px] w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={trend}>
+                <AreaChart data={trend} margin={{ top: 10, right: 8, left: -10, bottom: 0 }}>
                   <defs>
                     <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="#818cf8" stopOpacity={0.5} />
@@ -110,9 +124,24 @@ export function AdminOverview() {
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
                   <XAxis dataKey="day" tickFormatter={(d) => d.slice(5)} tickLine={false} axisLine={false} />
-                  <YAxis allowDecimals={false} width={22} tickLine={false} axisLine={false} />
+                  <YAxis
+                    allowDecimals={false}
+                    width={30}
+                    tickLine={false}
+                    axisLine={false}
+                    domain={[0, (max: number) => Math.ceil((max || 1) * 1.2)]}
+                  />
                   <Tooltip />
-                  <Area type="monotone" dataKey="alerts" stroke="#818cf8" fill="url(#g1)" strokeWidth={2} />
+                  <Area
+                    type="monotone"
+                    dataKey="alerts"
+                    stroke="var(--accent-2)"
+                    fill="url(#g1)"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    dot={false}
+                    activeDot={{ r: 3.5, strokeWidth: 0 }}
+                  />
                 </AreaChart>
               </ResponsiveContainer>
             </div>

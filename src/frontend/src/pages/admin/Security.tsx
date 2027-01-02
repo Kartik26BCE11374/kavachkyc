@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, Lock, ShieldCheck, XCircle } from "lucide-react";
 import { useApi } from "../../lib/hooks";
-import { Panel, ScoreRing, Spinner, Stat } from "../../components/ui";
+import { BandStat, Panel, ScoreRing, Spinner, StatBand } from "../../components/ui";
 
 const STATUS_STYLE = {
   pass: { pill: "pill pill-low", icon: <CheckCircle2 size={12} className="text-[#4ade80]" /> },
@@ -21,8 +21,8 @@ export function AdminSecurity() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">Assurance</p>
-          <h1 className="mt-1 flex items-center gap-2 text-[24px] font-semibold tracking-tight">
+          <p className="eyebrow">Assurance</p>
+          <h1 className="display mt-2 flex flex-wrap items-center gap-2.5 text-[25px] font-semibold leading-none tracking-tight sm:text-[30px]">
             <ShieldCheck size={20} className="text-[var(--accent)]" /> Security posture
           </h1>
           <p className="mt-1 max-w-2xl text-[11.5px] leading-relaxed text-[var(--muted)]">
@@ -40,12 +40,21 @@ export function AdminSecurity() {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat label="Customers protected" value={data.customers} sub="tokenised identities" />
-        <Stat label="Sealed vaults" value={data.vaults} sub="per-bank encrypted blobs" tone="accent" icon={<Lock size={14} />} />
-        <Stat label="Audit entries" value={data.chain.entries} sub={data.chain.valid ? "chain verified" : "CHAIN BROKEN"} tone={data.chain.valid ? "low" : "critical"} />
-        <Stat label="Security events" value={data.security_events} sub={`${data.counters.blocked} blocks · ${data.counters.requests} requests`} />
-      </div>
+      <StatBand>
+        <BandStat label="Customers protected" value={data.customers} sub="tokenised identities" />
+        <BandStat label="Sealed vaults" value={data.vaults} sub="per-bank encrypted blobs" tone="accent" icon={<Lock size={13} />} />
+        <BandStat
+          label="Audit entries"
+          value={data.chain.entries}
+          sub={data.chain.valid ? "chain verified" : "CHAIN BROKEN"}
+          tone={data.chain.valid ? "low" : "critical"}
+        />
+        <BandStat
+          label="Security events"
+          value={data.security_events}
+          sub={`${data.counters.blocked} blocks · ${data.counters.requests} requests`}
+        />
+      </StatBand>
 
       <div className="grid gap-5 xl:grid-cols-[1.5fr_1fr]">
         <Panel title="Controls" subtitle="Evaluated against the running system">

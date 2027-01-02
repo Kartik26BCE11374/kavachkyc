@@ -15,8 +15,8 @@ export function AdminRegistry() {
   return (
     <div className="space-y-5">
       <div>
-        <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">Oversight</p>
-        <h1 className="mt-1 text-[24px] font-semibold tracking-tight">Negative UPI registry oversight</h1>
+        <p className="eyebrow">Oversight</p>
+        <h1 className="display mt-2 text-[25px] font-semibold leading-tight tracking-tight sm:text-[30px]">Negative UPI registry oversight</h1>
         <p className="mt-1 max-w-2xl text-[11.5px] leading-relaxed text-[var(--muted)]">
           Aggregate view of flagged VPAs. Masked labels only — the regulator sees the risk, not the person.
         </p>

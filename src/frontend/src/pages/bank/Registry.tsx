@@ -64,8 +64,8 @@ export function BankRegistry() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">Consortium intelligence</p>
-          <h1 className="mt-1 text-[24px] font-semibold tracking-tight">Negative UPI Registry</h1>
+          <p className="eyebrow">Consortium intelligence</p>
+          <h1 className="display mt-2 text-[25px] font-semibold leading-tight tracking-tight sm:text-[30px]">Negative UPI Registry</h1>
           <p className="mt-1 text-[11.5px] text-[var(--muted)]">
             One bank's confirmed mule is every bank's block. VPAs are stored tokenised — the registry itself
             never becomes a PII honeypot.

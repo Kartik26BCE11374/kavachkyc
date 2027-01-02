@@ -147,8 +147,8 @@ export function CustomerCkyc() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">Central KYC</p>
-          <h1 className="mt-1 text-[24px] font-semibold tracking-tight">CKYC record</h1>
+          <p className="eyebrow">Central KYC</p>
+          <h1 className="display mt-2 text-[25px] font-semibold leading-tight tracking-tight sm:text-[30px]">CKYC record</h1>
           <p className="mt-1 max-w-2xl text-[11.5px] leading-relaxed text-[var(--muted)]">
             Do KYC once. CERSAI issues a 14-digit number, and every bank you hold can read it instead of
             running its own process again.

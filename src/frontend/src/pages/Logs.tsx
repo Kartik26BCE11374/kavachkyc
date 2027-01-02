@@ -58,8 +58,8 @@ export function LogsPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">Observability</p>
-          <h1 className="mt-1 text-[24px] font-semibold tracking-tight">Logs, audit & security events</h1>
+          <p className="eyebrow">Observability</p>
+          <h1 className="display mt-2 text-[25px] font-semibold leading-tight tracking-tight sm:text-[30px]">Logs, audit & security events</h1>
           <p className="mt-1 max-w-2xl text-[11.5px] leading-relaxed text-[var(--muted)]">
             Three streams in one place: the hash-chained audit trail, security events (auth, denials,
             rate limits) and the ingestion/detection pipeline.

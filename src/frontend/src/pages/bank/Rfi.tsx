@@ -55,8 +55,8 @@ export function BankRfi() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">Regulatory response</p>
-          <h1 className="mt-1 text-[24px] font-semibold tracking-tight">FIU-IND · Section 12A RFI packages</h1>
+          <p className="eyebrow">Regulatory response</p>
+          <h1 className="display mt-2 text-[25px] font-semibold leading-tight tracking-tight sm:text-[30px]">FIU-IND · Section 12A RFI packages</h1>
           <p className="mt-1 max-w-2xl text-[11.5px] leading-relaxed text-[var(--muted)]">
             Auto-assembled from tokenised evidence with the exact threshold version in force. Identity
             annexures stay in the bank vault and travel out-of-band.

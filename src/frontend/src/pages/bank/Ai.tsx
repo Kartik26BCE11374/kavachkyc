@@ -42,8 +42,8 @@ export function BankAi() {
   return (
     <div className="space-y-5">
       <div>
-        <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">Machine learning</p>
-        <h1 className="mt-1 flex items-center gap-2 text-[24px] font-semibold tracking-tight">
+        <p className="eyebrow">Machine learning</p>
+        <h1 className="display mt-2 flex flex-wrap items-center gap-2.5 text-[25px] font-semibold leading-none tracking-tight sm:text-[30px]">
           AI risk analyst <BrainCircuit size={20} className="text-[var(--accent)]" />
         </h1>
         <p className="mt-1 max-w-3xl text-[11.5px] leading-relaxed text-[var(--muted)]">

@@ -28,8 +28,8 @@ export function AdminRfi() {
   return (
     <div className="space-y-5">
       <div>
-        <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">Oversight</p>
-        <h1 className="mt-1 text-[24px] font-semibold tracking-tight">Section 12A RFI ageing</h1>
+        <p className="eyebrow">Oversight</p>
+        <h1 className="display mt-2 text-[25px] font-semibold leading-tight tracking-tight sm:text-[30px]">Section 12A RFI ageing</h1>
         <p className="mt-1 max-w-2xl text-[11.5px] leading-relaxed text-[var(--muted)]">
           Requests are tracked against the reporting entity. Subjects appear as tokens only — the
           regulator can enforce without ever seeing an identity.

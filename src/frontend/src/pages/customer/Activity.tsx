@@ -38,8 +38,8 @@ export function CustomerActivity() {
   return (
     <div className="space-y-5">
       <div>
-        <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">Activity</p>
-        <h1 className="mt-1 text-[24px] font-semibold tracking-tight">What the platform can see about you</h1>
+        <p className="eyebrow">Activity</p>
+        <h1 className="display mt-2 text-[25px] font-semibold leading-tight tracking-tight sm:text-[30px]">What the platform can see about you</h1>
         <p className="mt-1 max-w-2xl text-[12px] leading-relaxed text-[var(--muted)]">
           This is the complete tokenised view: amounts, channels, timestamps and masked counterparties.
           Your full statement stays inside each bank.

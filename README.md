@@ -71,6 +71,7 @@ KavachKYC resolves the tension: **correlation on tokens, custody at the bank, ov
 |---|---|
 | Backend | Python 3.13, FastAPI, Starlette, Uvicorn, SQLite (WAL), Pydantic |
 | Frontend | React 18, TypeScript, Vite 5, Tailwind CSS 4, React Router, hand-rolled SVG charts |
+| UI layer | Design-token theme, canvas network field, CSS-only ambient depth, reduced-motion aware |
 | Crypto | HMAC-SHA256 tokenisation, per-bank AES-CTR-style vault keystreams, PBKDF2 password hashing |
 | Face step | 64-bit dHash computed on-device from `<canvas>` frames, Hamming matching server-side |
 | AI | Local isolation-forest scorer plus grounded narrative templates (optionally phrased by an LLM) |
@@ -139,6 +140,35 @@ flowchart TB
 | Bank / Principal Officer console | FIU-IND oversight |
 |---|---|
 | ![Bank](screenshots/bank-command-centre.png) | ![FIU](screenshots/fiu-oversight.png) |
+
+---
+
+## 5b. The interface layer
+
+The visual layer is a self-contained skin: routes, data hooks, handlers and API contracts are
+untouched, so every screen behaves exactly as the backend specifies.
+
+- **Design tokens** live in `src/frontend/src/index.css` as CSS custom properties
+  (`--void`, `--glass`, `--line`, `--accent`, severity colours, easing curves, depth shadows).
+  A portal-scoped `[data-portal]` block re-tints the accent — emerald for customers, cyan for
+  banks, violet for FIU-IND — so the three portals read as one product with three trust levels.
+- **Surfaces** are a small set of primitives in `src/frontend/src/components/ui.tsx`:
+  `Panel` (glass slab with a light edge and a pointer-tracked bloom), `StatBand` + `BandStat`
+  (one hairline-divided readout instead of a grid of identical cards), `Stat`, `Tabs`, `Toggle`,
+  `Modal`, `ScoreRing`, `Progress`, toasts.
+- **Ambient depth** comes from `Scene.tsx` (aurora blooms, perspective grid, horizon vignette) and
+  `components/viz/NetworkField.tsx`, a hand-rolled canvas network with drifting nodes, proximity
+  edges and travelling packets. It is lazy-loaded into its own chunk and pauses when the tab is
+  hidden, when reduced motion is requested, or when the canvas is off-screen.
+- **Motion** is centralised in `src/lib/motion.tsx`: `useSpotlight`, `useTilt`, `useMagnetic`,
+  `useScrollLock`, `useCountUp` and a `Reveal` wrapper. Every hook degrades to a no-op when
+  `prefers-reduced-motion: reduce` is set, and `index.css` additionally disables animation,
+  transitions and the ticker for those users.
+- **Typography** pairs Space Grotesk for display, Inter for body and JetBrains Mono for tokens,
+  account masks and money, so identifiers never shift width as numbers stream in.
+
+No new runtime dependency was added for any of this: the canvas field, the counters, the
+reveal-on-scroll and the chart gradients are all hand-written.
 
 ---
 

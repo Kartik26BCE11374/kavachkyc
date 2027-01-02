@@ -77,8 +77,8 @@ export function BankThresholds() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">Engine configuration</p>
-          <h1 className="mt-1 flex items-center gap-2 text-[24px] font-semibold tracking-tight">
+          <p className="eyebrow">Engine configuration</p>
+          <h1 className="display mt-2 flex flex-wrap items-center gap-2.5 text-[25px] font-semibold leading-none tracking-tight sm:text-[30px]">
             Dynamic risk thresholds <span className="pill pill-accent">v{data.version}</span>
           </h1>
           <p className="mt-1 text-[11.5px] text-[var(--muted)]">

@@ -83,8 +83,8 @@ export function BankAlerts() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">AML operations</p>
-          <h1 className="mt-1 text-[24px] font-semibold tracking-tight">Alert queue</h1>
+          <p className="eyebrow">AML operations</p>
+          <h1 className="display mt-2 text-[25px] font-semibold leading-tight tracking-tight sm:text-[30px]">Alert queue</h1>
           <p className="mt-1 text-[11.5px] text-[var(--muted)]">
             Evidence is tokenised; counterparties are masked. Actions are hash-chained to the audit log.
           </p>

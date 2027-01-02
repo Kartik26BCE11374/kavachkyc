@@ -17,7 +17,7 @@ import { api } from "../../lib/api";
 import { useApi } from "../../lib/hooks";
 import { useAuth } from "../../lib/auth";
 import { inr, kycClass, titleCase, dateOnly, truncate } from "../../lib/format";
-import { Button, Field, Modal, Panel, Progress, Spinner, Stat, useToast } from "../../components/ui";
+import { BandStat, Button, Field, Modal, Panel, Progress, Spinner, StatBand, useToast } from "../../components/ui";
 import { LiveTicker } from "../../components/LiveTicker";
 
 export function CustomerOverview() {
@@ -65,8 +65,8 @@ export function CustomerOverview() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">Data principal console</p>
-          <h1 className="mt-1 text-[24px] font-semibold tracking-tight">
+          <p className="eyebrow">Data principal console</p>
+          <h1 className="display mt-2 text-[25px] font-semibold leading-tight tracking-tight sm:text-[30px]">
             Namaste, {profile.display_name.split(" ")[0]}
           </h1>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-[var(--muted)]">
@@ -87,18 +87,18 @@ export function CustomerOverview() {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat label="Banks linked" value={summary.banks_linked} sub="One token, many institutions" icon={<Building2 size={14} />} />
-        <Stat label="KYC verified" value={summary.verified} sub="Live with all linked banks" tone="low" icon={<CheckCircle2 size={14} />} />
-        <Stat
+      <StatBand>
+        <BandStat label="Banks linked" value={summary.banks_linked} sub="one token, many institutions" icon={<Building2 size={13} />} />
+        <BandStat label="KYC verified" value={summary.verified} sub="live with all linked banks" tone="low" icon={<CheckCircle2 size={13} />} />
+        <BandStat
           label="Needs your action"
           value={summary.action_needed}
-          sub={summary.action_needed ? "Re-KYC due on some accounts" : "Nothing pending"}
+          sub={summary.action_needed ? "Re-KYC due on some accounts" : "nothing pending"}
           tone={summary.action_needed ? "medium" : "low"}
-          icon={<CalendarClock size={14} />}
+          icon={<CalendarClock size={13} />}
         />
-        <Stat label="Consents active" value={summary.consents_active} sub="You control each purpose" icon={<KeyRound size={14} />} />
-      </div>
+        <BandStat label="Consents active" value={summary.consents_active} sub="you control each purpose" icon={<KeyRound size={13} />} />
+      </StatBand>
 
       <LiveTicker initial={tickerRows} />
 
