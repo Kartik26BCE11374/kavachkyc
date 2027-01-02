@@ -22,11 +22,40 @@ npm run dev            # vite :12000, proxies /api → 127.0.0.1:12001
 npx tsc --noEmit       # type check (build does NOT run tsc)
 npm run build          # emits dist/, which the backend then serves
 
+# tests (both suites must stay green; they use a throwaway database)
+cd /workspace/project && .venv/bin/python -m pytest test/backend -q      # 27 tests
+cd /workspace/project/src/frontend && npx vitest run --config vitest.config.ts   # or: npm test (14 tests)
+
+# judged start path: the docker stack (backend :8000, nginx front :3000)
+sudo docker compose -f docker/docker-compose.yml up --build    # daemon needs sudo in this sandbox
+sudo docker compose -f docker/docker-compose.yml down          # keeps the kavach-data volume
+# the docker socket is root-owned here: `sudo chmod 666 /var/run/docker.sock` once per session
+
 # quick API checks
 curl -s localhost:12000/api/health | python3 -m json.tool
 curl -s -X POST localhost:12000/api/auth/login -H 'Content-Type: application/json' \
   -d '{"email":"officer@hdfcbank.in","password":"demo1234","portal":"bank"}'
 ```
+
+## Repo rules (organisers' `rules.md.pdf`) — all six must pass before freeze
+
+1. Public repo, everything on the default branch `main`.
+2. Code under `src/<service>/` (`backend`, `frontend`), tests under `test/<same service>/` named
+   `test_*.py` / `*.test.ts`; no test files inside `src/`; no code files outside `src/`, `test/`,
+   `docker/` (`docker/` holds the compose file, Dockerfiles and may hold `.sh`/`.sql`).
+3. `README.md` at the root: team name + members, problem, solution, features, tech, mermaid diagram,
+   screenshots, one start command, address, settings, role split.
+4. `ppt/ppt.md` and `demo/demo.md`, each containing exactly one link.
+5. `docker/docker-compose.yml` with at least two Dockerfiles in `docker/`, README quoting exactly one
+   `docker compose` command.
+6. `/tmp/kavach_rules_check.py` (kept outside the repo on purpose) validates all of the above:
+   `GITHUB_TOKEN=… .venv/bin/python /tmp/kavach_rules_check.py --local` (or without `--local` to read
+   the pushed tree from GitHub).
+
+**Blocked:** `git push` is refused (`403 Resource not accessible by integration`) — the sandbox's GitHub
+token is read-only for `Kartik26BCE11374/kavachkyc`. Local `main` is already the merge of the older
+prototype history, so a fast-forward push works as soon as a write-capable token is available:
+`git push origin refs/remotes/origin/main:refs/heads/legacy-client-only && git push origin main`.
 
 ## Architecture map
 

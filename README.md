@@ -196,8 +196,7 @@ Copy `.env.example` to `.env` to change any of these; the defaults are the demo 
 ├── docker/
 │   ├── docker-compose.yml  the one-command start
 │   ├── backend.Dockerfile
-│   ├── frontend.Dockerfile
-│   └── dev-server.sh       single-process launcher for machines without Docker
+│   └── frontend.Dockerfile
 ├── screenshots/            images used in this README
 ├── ppt/ppt.md              slide deck link
 ├── demo/demo.md            demo video link
