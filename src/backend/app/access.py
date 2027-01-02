@@ -45,6 +45,21 @@ def is_loopback(raw: str | None) -> bool:
     return bool(addr and addr.is_loopback)
 
 
+def net_key(raw: str | None) -> str | None:
+    """Address reduced to its network, used to bind a session to a client network.
+
+    Exact-address binding breaks on carrier NAT and on proxies that rotate their egress
+    address mid-session, which is exactly what this deployment's front end does. Binding to
+    the /24 (IPv4) or /64 (IPv6) keeps the protection — a token lifted to another network
+    still fails — without logging real users out on every NAT rebind.
+    """
+    addr = parse_ip(raw)
+    if addr is None:
+        return None
+    prefix = 24 if addr.version == 4 else 64
+    return str(ipaddress.ip_network(f"{addr}/{prefix}", strict=False))
+
+
 def _matches(addr, cidr: str) -> bool:
     try:
         return addr in ipaddress.ip_network(cidr, strict=False)

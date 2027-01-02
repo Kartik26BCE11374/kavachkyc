@@ -238,11 +238,26 @@ def test_7_record_content_cannot_reprogram_the_copilot(client, bank_headers):
 # --------------------------------------------------------------------------- #
 # 8. Session hijacking
 # --------------------------------------------------------------------------- #
-def test_8_a_session_is_bound_to_the_address_that_passed_the_face_check(client, bank_headers):
+def test_8_a_session_is_bound_to_the_network_that_passed_the_face_check(client, bank_headers):
     _allow("198.51.100.0/24")  # idempotent: the perimeter suite may have added it already
     res = client.get("/api/bank/dashboard", headers={**bank_headers, "X-Forwarded-For": "198.51.100.7"})
     assert res.status_code == 403
     assert res.json()["detail"]["code"] == "session_ip_changed"
+
+
+def test_8_a_nat_rebind_inside_the_same_network_does_not_log_the_officer_out(client, bank_headers):
+    """The deployment's front end rotates its egress address; that must not break a session.
+
+    Binding is per /24 precisely so a carrier-NAT rebind is not treated as a hijack, while
+    a token carried to another network still is.
+    """
+    from app import access
+
+    assert access.net_key("10.1.1.58") == access.net_key("10.1.1.186") == "10.1.1.0/24"
+    assert access.net_key("203.0.113.9") != access.net_key("10.1.1.58")
+    _allow("127.0.0.0/24")
+    res = client.get("/api/bank/dashboard", headers={**bank_headers, "X-Forwarded-For": "127.0.0.99"})
+    assert res.status_code == 200
 
 
 def test_8_session_ttl_is_bounded_and_signing_is_verified(client):

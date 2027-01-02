@@ -44,15 +44,16 @@ def require_face(request: Request, user: dict) -> None:
         raise _deny(403, "face_required", "Face verification required for this portal")
     if time.time() - float(verified_at) > FACE_TTL_SECONDS:
         raise _deny(403, "face_expired", "Face verification expired — verify again to continue")
-    # The face step binds the session to the address that passed it, so a token lifted from
+    # The face step binds the session to the network that passed it, so a token lifted from
     # a workstation does not walk into the portal from somewhere else.
-    bound = user.get("fv_ip")
-    if bound and security.client_ip(request) != bound:
+    current = security.client_ip(request)
+    bound = access.net_key(user.get("fv_ip"))
+    if bound and access.net_key(current) != bound:
         security.record_event(
-            "session.ip_mismatch", "high", user.get("email"), security.client_ip(request),
-            {"bound": bound, "role": user.get("role")},
+            "session.ip_mismatch", "high", user.get("email"), current,
+            {"bound": user.get("fv_ip"), "seen": current, "role": user.get("role")},
         )
-        raise _deny(403, "session_ip_changed", "This session was opened from another address — sign in again")
+        raise _deny(403, "session_ip_changed", "This session was opened from another network — sign in again")
 
 
 def require_ip(request: Request, portal: str) -> None:

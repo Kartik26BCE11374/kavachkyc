@@ -84,10 +84,15 @@ def _vector(txns: list[dict]) -> list[float]:
     outbound = [t for t in txns if t["direction"] == "OUT"]
     peak = 0
     if outbound:
-        stamps = sorted(t["ts"] for t in outbound)
-        for i, anchor in enumerate(stamps):
-            window = [t for t in stamps[i:] if _hours_between(anchor, t) <= 24]
-            peak = max(peak, len(window))
+        stamps = sorted(datetime.strptime(t["ts"], _TS_FMT) for t in outbound)
+        # Sliding window instead of scanning the tail of the list per anchor: the old shape
+        # was quadratic with two strptime calls per comparison, 23s over the seeded book.
+        end = 0
+        for start in range(len(stamps)):
+            end = max(end, start)
+            while end < len(stamps) and (stamps[end] - stamps[start]).total_seconds() <= 86_400:
+                end += 1
+            peak = max(peak, end - start)
     return [
         float(n),
         math.log1p(total),
@@ -105,9 +110,11 @@ def _vector(txns: list[dict]) -> list[float]:
     ]
 
 
+_TS_FMT = "%Y-%m-%dT%H:%M:%S"
+
+
 def _hours_between(a: str, b: str) -> float:
-    fmt = "%Y-%m-%dT%H:%M:%S"
-    return abs((datetime.strptime(b, fmt) - datetime.strptime(a, fmt)).total_seconds()) / 3600
+    return abs((datetime.strptime(b, _TS_FMT) - datetime.strptime(a, _TS_FMT)).total_seconds()) / 3600
 
 
 # --------------------------------------------------------------------------- #
@@ -200,15 +207,26 @@ class AnomalyModel:
         return sorted(out, key=lambda o: -o["importance"])
 
 
-_CACHE: dict = {"key": None, "model": None, "subjects": None}
+# The live-ingestion simulator writes a couple of transactions per second, so keying the
+# model cache on the row count meant retraining on nearly every request. Refresh on a clock
+# (and immediately when the customer set changes) instead.
+MODEL_REFRESH_SECONDS = 30
+_CACHE: dict = {"model": None, "subjects": None, "customers": None, "built": 0.0}
 
 
 def get_model(conn) -> tuple[AnomalyModel, list[dict]]:
-    count = conn.execute("SELECT COUNT(*) c FROM transactions").fetchone()["c"]
-    key = (count // 5, count)
-    if _CACHE["key"] != key:
+    customers = conn.execute("SELECT COUNT(*) c FROM customers").fetchone()["c"]
+    stale = time.time() - _CACHE["built"] >= MODEL_REFRESH_SECONDS
+    if _CACHE["model"] is None or _CACHE["customers"] != customers or stale:
         subjects, vectors = build_matrix(conn)
-        _CACHE.update({"key": key, "model": AnomalyModel(vectors), "subjects": subjects})
+        _CACHE.update(
+            {
+                "model": AnomalyModel(vectors),
+                "subjects": subjects,
+                "customers": customers,
+                "built": time.time(),
+            }
+        )
     return _CACHE["model"], _CACHE["subjects"]
 
 

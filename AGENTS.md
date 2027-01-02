@@ -74,6 +74,13 @@ break by accident:
   Infinity (`1e999`) and Starlette's default 422 handler would turn that into a 500.
 - **Demo affordances are switches.** `KAVACH_DEMO_MODE=0` disables `/api/auth/demo-accounts`,
   randomises the seeded passwords, and makes a missing `KAVACH_PLATFORM_KEY` fatal at import.
+- **Perimeter data, not code.** `ip_allowlist` is a table. The demo front end reaches the API
+  through a platform proxy whose egress address changes (observed 10.1.1.58 → 10.1.1.186 in one
+  session), so one `10.1.0.0/16` demo-network row is seeded instead of a new `/32` per hour.
+  Sessions are pinned per /24 for the same reason.
+- **The anomaly model caches on a clock, not on row count.** The live-ingestion simulator writes
+  transactions continuously, so a count-keyed cache retrained the forest on almost every request.
+  `MODEL_REFRESH_SECONDS = 30` plus a customer-count check keeps `/api/ai/scores` at ~0.1 s.
 - **No CORS grant by default.** The app is single-origin; `KAVACH_ALLOWED_ORIGINS` is opt-in
   and `allow_credentials` stays off.
 

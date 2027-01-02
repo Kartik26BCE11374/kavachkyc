@@ -470,9 +470,15 @@ def _seed_perimeter_and_ckyc() -> None:
 
     now = _iso(NOW)
     with session() as conn:
-        conn.execute(
+        conn.executemany(
             "INSERT INTO ip_allowlist (cidr, portal, label, added_by, added_at, active) VALUES (?,?,?,?,?,1)",
-            ("127.0.0.1/32", "all", "Server loopback (ops, health checks)", "system:seed", now),
+            [
+                ("127.0.0.1/32", "all", "Server loopback (ops, health checks)", "system:seed", now),
+                # The demo front end reaches the API through a platform proxy whose egress
+                # address changes; one network entry keeps the portal reachable instead of a
+                # new /32 every time it rebinds.
+                ("10.1.0.0/16", "all", "Kavach demo network (platform proxy)", "system:seed", now),
+            ],
         )
 
         # Rahul Verma already holds a CERSAI number: this is what "CKYC once, KYC everywhere" looks like.

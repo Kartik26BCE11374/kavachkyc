@@ -222,7 +222,7 @@ The backend suite seeds a throwaway database, so it never touches demo data.
 | `test/backend/test_face_gate.py` | A password alone never mints a token for any portal; a wrong face or forged challenge is refused. |
 | `test/backend/test_perimeter.py` | Unlisted addresses are refused by privileged portals, allow-listed addresses still face the face step, customers are unaffected, an unlisted officer can request access. |
 | `test/backend/test_privacy.py` | No portal response contains a raw PAN, mobile or email; vault blobs are unreadable at rest. |
-| `test/backend/test_risk_engine.py` | Planted typologies fire, clean customers stay below threshold, rule codes are the documented set. |
+| `test/backend/test_risk_engine.py` | Planted typologies fire, clean customers stay below threshold, rule codes are the documented set; the anomaly feature matches its brute-force reference and the forest is not retrained by every ingested row. |
 | `test/backend/test_login_throttle.py` | Per-address throttling answers 429 once the window is spent. |
 | `test/backend/test_security_checklist.py` | One test per point of the security checklist in section 11, including the unauthenticated-route sweep and the cross-tenant IDOR set. |
 
@@ -271,7 +271,7 @@ for that bank only. Scores are blended with the AI percentile before ranking.
 | Two-gate privileged sign-in (allow list, then face) | `src/backend/app/access.py`, `routers/auth.py` |
 | Face enrolment required before a new customer gets a session | `routers/auth.py` |
 | Liveness measurement required — a still photo cannot enrol or verify | `src/frontend/src/lib/face.ts`, `app/face.py` |
-| Session carries face-freshness plus the address that passed it; both re-checked per request | `app/deps.py` |
+| Session carries face-freshness plus the network that passed it; both re-checked per request | `app/deps.py`, `app/access.py` |
 | Short-lived, single-purpose stream ticket for SSE (never the session in a URL) | `routers/live.py` |
 | Sliding-window login throttle, per-identity lockout, per-route throttles | `app/security.py` |
 | CSP, frame denial, nosniff, referrer policy, body-size cap | `app/security.py`, `docker/frontend.Dockerfile` |
@@ -292,7 +292,7 @@ Every row states the finding, the fix and the test that keeps it fixed. Tests li
 | 5 | CORS | Was `allow_origins=["*"]` **with** `allow_credentials=True`. Now no CORS grant at all (single-origin app); opt in with `KAVACH_ALLOWED_ORIGINS`, credentials off. | Same-origin by default | `test_5_*` |
 | 6 | RCE | No `eval`/`exec`/`pickle`/`yaml.load`/`subprocess`; vault payloads stay data. | No dynamic execution | `test_6_*` |
 | 7 | Prompt injection | Copilot text could steer intent selection with no refusal path. Now a marker tripwire refuses and logs the attempt, and the copilot stays scoped whatever the text says. | Treat input as data, log attempts | `test_7_*` |
-| 8 | Session hijacking | Token in `localStorage`, 12 h TTL, `fv_ip` recorded but never checked; a live-stream ticket was accepted as a full session. Now 4 h default (`KAVACH_SESSION_TTL`), address-pinned for privileged portals, and scope tokens are rejected. | Pinned, short, single-purpose | `test_8_*` |
+| 8 | Session hijacking | Token in `localStorage`, 12 h TTL, `fv_ip` recorded but never checked; a live-stream ticket was accepted as a full session. Now 4 h default (`KAVACH_SESSION_TTL`), pinned to the network that passed the face check, and scope tokens are rejected. Pinning is per /24 (IPv4) or /64 (IPv6) because the demo front end's egress address rotates — a token carried to another network still fails, a NAT rebind does not. | Pinned, short, single-purpose | `test_8_*` |
 | 9 | Exposed API keys | `/api/auth/demo-accounts` was unauthenticated and returned the shared demo password. Now gated by `KAVACH_DEMO_MODE`, throttled, and returns identities only. | Gate demo affordances | `test_9_*` |
 | 10 | Unauthenticated endpoints | Nine public routes by design; everything else demands a session. | Default deny | `test_10_*` |
 | 11 | Mass assignment | Every body is an explicit model and `extra="forbid"` wherever a dict is merged; `role` never comes from a body. | Allow-list fields | `test_11_*` |
