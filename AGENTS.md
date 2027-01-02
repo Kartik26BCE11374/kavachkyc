@@ -7,16 +7,16 @@ admin). FastAPI + SQLite backend, React 18 + Vite + Tailwind 4 frontend, served 
 
 ```bash
 # one-shot deploy: bootstraps .venv, seeds if the DB is missing, builds if dist/ is missing, then serves
-setsid nohup ./run.sh > /tmp/kavach.log 2>&1 < /dev/null &   # survives the shell; `setsid` matters
+setsid nohup docker/dev-server.sh > /tmp/kavach.log 2>&1 < /dev/null &   # survives the shell; `setsid` matters
 curl -s localhost:12000/api/health | python3 -m json.tool
 
 # backend (serves API + prebuilt UI on one origin — this is the deployed setup)
-cd backend
+cd src/backend
 python3 -m app.seed                                   # rebuild kavach.db from scratch
 python3 -m uvicorn app.main:app --host 0.0.0.0 --port 12000
 
 # frontend
-cd frontend
+cd src/frontend
 npm install
 npm run dev            # vite :12000, proxies /api → 127.0.0.1:12001
 npx tsc --noEmit       # type check (build does NOT run tsc)
@@ -32,21 +32,21 @@ curl -s -X POST localhost:12000/api/auth/login -H 'Content-Type: application/jso
 
 | Concern | File |
 |---|---|
-| App wiring, SPA mount, startup threads | `backend/app/main.py` |
-| Schema + connection helpers | `backend/app/db.py` |
-| Tokenisation, vault encryption, password hashing | `backend/app/crypto.py` |
-| Hash-chained audit log | `backend/app/audit.py` |
-| Eight AML rules, scoring, incremental rebuild | `backend/app/risk.py` |
-| Isolation-forest scorer, narratives, grounded assistant | `backend/app/ai.py` |
-| Pub/sub bus + transaction simulator | `backend/app/live.py` |
-| Security middleware, headers, traffic monitor | `backend/app/security.py` |
-| Network allow list + access requests (privileged portals) | `backend/app/access.py` |
-| Self-registration endpoint + two-step login/face stage | `backend/app/routers/auth.py` |
-| Face templates: dHash enrolment, Hamming matching | `backend/app/face.py` |
-| Central CKYC record (submit → CERSAI number → verify) | `backend/app/ckyc.py` |
-| Deterministic demo dataset | `backend/app/seed.py` |
-| Session parsing, face freshness + address guards | `backend/app/deps.py` |
-| HTTP layer | `backend/app/routers/{auth,access,ckyc,customer,bank,admin,live,ai,logs}.py` |
+| App wiring, SPA mount, startup threads | `src/backend/app/main.py` |
+| Schema + connection helpers | `src/backend/app/db.py` |
+| Tokenisation, vault encryption, password hashing | `src/backend/app/crypto.py` |
+| Hash-chained audit log | `src/backend/app/audit.py` |
+| Eight AML rules, scoring, incremental rebuild | `src/backend/app/risk.py` |
+| Isolation-forest scorer, narratives, grounded assistant | `src/backend/app/ai.py` |
+| Pub/sub bus + transaction simulator | `src/backend/app/live.py` |
+| Security middleware, headers, traffic monitor | `src/backend/app/security.py` |
+| Network allow list + access requests (privileged portals) | `src/backend/app/access.py` |
+| Self-registration endpoint + two-step login/face stage | `src/backend/app/routers/auth.py` |
+| Face templates: dHash enrolment, Hamming matching | `src/backend/app/face.py` |
+| Central CKYC record (submit → CERSAI number → verify) | `src/backend/app/ckyc.py` |
+| Deterministic demo dataset | `src/backend/app/seed.py` |
+| Session parsing, face freshness + address guards | `src/backend/app/deps.py` |
+| HTTP layer | `src/backend/app/routers/{auth,access,ckyc,customer,bank,admin,live,ai,logs}.py` |
 
 Frontend: `src/App.tsx` (routes + role guards), `src/components/Shell.tsx` (nav per portal, session badge),
 `src/components/FaceCapture.tsx` (on-device dHash capture), `src/lib/{api,auth,face,hooks,format}.ts(x)`,
@@ -62,7 +62,7 @@ pages under `src/pages/{customer,bank,admin}` plus `Logs.tsx`.
 - **Every login is two-step.** `POST /api/auth/login` returns `{"stage":"face","challenge":…}` for all three
   portals and never a session; the session is minted by `/api/auth/face/verify` (or `/face/enroll` when
   `face.enrolled` is false). Scripted checks must finish that step. The template a camera-less demo capture
-  sends is `demoHash(email)` from `frontend/src/lib/face.ts`; `face.demo_template()` is the exact Python
+  sends is `demoHash(email)` from `src/frontend/src/lib/face.ts`; `face.demo_template()` is the exact Python
   mirror — use it for scripted sign-ins and keep the two in step (JS int32/float64 semantics matter).
 - **Customers self-register, then enrol.** `POST /api/auth/register` takes name, email, password, 10-digit
   mobile, PAN and optional city, stores only masks (`pan_masked`, `mobile_masked`, `email_masked`), seeds the

@@ -1,0 +1,44 @@
+# One-command start for the whole platform:
+#   docker compose -f docker/docker-compose.yml up --build
+# Open http://localhost:3000 once both services report healthy.
+name: kavachkyc
+
+services:
+  backend:
+    build:
+      context: ..
+      dockerfile: docker/backend.Dockerfile
+    environment:
+      # Demo platform key: replace with a real secret in anything but a hackathon demo.
+      KAVACH_PLATFORM_KEY: ${KAVACH_PLATFORM_KEY:-demo-platform-key-change-me}
+      KAVACH_DB: /data/kavach.db
+      # The first bank/FIU sign-in from a new address becomes the perimeter owner,
+      # otherwise the demo is unreachable behind a proxy.
+      KAVACH_IP_BOOTSTRAP: "1"
+    volumes:
+      - kavach-data:/data
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: docker/frontend.Dockerfile
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:8080"
+
+volumes:
+  kavach-data:

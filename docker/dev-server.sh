@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# KavachKYC launcher — one process serves the API and the built UI on $PORT (default 12000).
+# Local launcher: one process serves the API and the built UI on $PORT (default 12000).
+# The judged entry point is docker compose (see README); this script exists for
+# environments where containers are unavailable.
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PORT="${PORT:-12000}"
-cd "$ROOT/backend"
+cd "$ROOT/src/backend"
 
 # Dependencies live in a workspace-local virtualenv: container rebuilds wipe the image's
 # site-packages but keep /workspace, so this is the only place that survives.
@@ -19,9 +21,9 @@ if [ ! -f kavach.db ]; then
   "$PY" -m app.seed
 fi
 
-if [ ! -d "$ROOT/frontend/dist" ]; then
+if [ ! -d "$ROOT/src/frontend/dist" ]; then
   echo "· building frontend"
-  (cd "$ROOT/frontend" && npm install && npm run build)
+  (cd "$ROOT/src/frontend" && npm install && npm run build)
 fi
 
 echo "· KavachKYC on http://localhost:${PORT}"
