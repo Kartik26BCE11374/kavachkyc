@@ -6,6 +6,11 @@ admin). FastAPI + SQLite backend, React 18 + Vite + Tailwind 4 frontend, served 
 ## Commands
 
 ```bash
+# one-shot deploy (seeds if the DB is missing, builds if dist/ is missing, then serves)
+pip install -r backend/requirements.txt
+setsid nohup ./run.sh > /tmp/kavach.log 2>&1 < /dev/null &   # survives the shell; `setsid` matters
+curl -s localhost:12000/api/health | python3 -m json.tool
+
 # backend (serves API + prebuilt UI on one origin — this is the deployed setup)
 cd backend
 python3 -m app.seed                                   # rebuild kavach.db from scratch
