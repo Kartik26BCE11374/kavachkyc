@@ -9,7 +9,7 @@ tokenised metadata to catch cross-bank laundering patterns that no single bank c
 | | |
 |---|---|
 | **Team name** | Team Kavach |
-| **Members** | Kartik — VIT, register number 26BCE11374 — architecture, backend, frontend, AML rules, deployment (solo entry) |
+| **Members** | Kartik Goyal · Subodh Kedia · Bhavya Shrishti (VIT) — roles in [section 15](#15-team) |
 | **Stack** | FastAPI + SQLite · React 18 + Vite + Tailwind 4 · Docker Compose |
 | **Demo password** | `demo1234` for every seeded account |
 | **Slides** | [ppt/ppt.md](ppt/ppt.md) · **Video** [demo/demo.md](demo/demo.md) |
@@ -401,3 +401,15 @@ Every row states the finding, the fix and the test that keeps it fixed. Tests li
   platform proxy; production would pin that header at the edge and verify the proxy chain.
 - AI narratives are template-grounded; an external LLM only rephrases them.
 - Amounts in the seeded dataset are synthetic.
+
+---
+
+## 15. Team
+
+Three members, three lanes. Roles below cover what each person owned end to end.
+
+| Member | Registration number | Role |
+|---|---|---|
+| **Kartik Goyal** | 26BCE11374 | Backend and Cybersecurity Engineer — FastAPI surface, tokenisation and per-bank vaults, the face step and session binding, the AML rule engine and mule detection, the hash-chained audit log, and the Docker deployment. |
+| **Subodh Kedia** | 26BAI10207 | UI/UX and Frontend Development Lead — information architecture for the three portals, the design system and motion language, the React + Vite implementation, and the data visualisations. |
+| **Bhavya Shrishti** | 26BCE11554 | Backend and Technical Documentation Lead — data model and seeded dataset, the FIU-IND RFI and compliance mapping, the API reference, this README, the slide deck and the demo script. |
