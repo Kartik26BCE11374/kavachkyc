@@ -7,7 +7,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import access, audit, crypto, face, sample, security
+from .. import audit, crypto, face, sample, security
 from ..db import rows, session
 from ..deps import current_user
 from ..risk import rebuild_alerts
@@ -101,7 +101,7 @@ def register(body: RegisterBody, request: Request):
         token = crypto.tokenize(email, "customer")
         cur = conn.execute(
             "INSERT INTO customers (token, display_name, pan_masked, mobile_masked, email_masked, email, "
-            "city, onboarded_at, password_hash, pan_token, mobile_token) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "city, onboarded_at, password_hash, pan_token, mobile_token, face_login) VALUES (?,?,?,?,?,?,?,?,?,?,?,1)",
             (
                 token,
                 name,
@@ -212,13 +212,17 @@ def login(body: LoginBody, request: Request):
         security.note_login(email, ip, False)
         raise HTTPException(status_code=401, detail="Invalid credentials for this portal")
 
-    # A correct password never mints a session on its own: every portal steps up to a face
-    # check, and the failure counter is only cleared once that check passes.
+    # The face step is reserved for customers who enrolled one while registering. Staff
+    # portals and the seeded demo identities sign in with the password alone.
     status = face.status(claims["role"], claims["sub"])
+    if not (status["enrolled"] and claims["role"] == "customer" and _face_login(claims["sub"])):
+        audit.log(claims["email"], claims["role"], "auth.password", f"{body.portal}:{claims['sub']}",
+                  {"ip": ip, "portal": body.portal, "next": "session"})
+        return {"stage": "done", **_mint(claims, ip, face_verified=False), "face": status, "ip": ip}
+
     challenge = crypto.issue_session({**claims, "stage": "face"}, ttl=FACE_CHALLENGE_TTL)
     audit.log(claims["email"], claims["role"], "auth.password", f"{body.portal}:{claims['sub']}",
-              {"ip": ip, "portal": body.portal,
-               "next": "face_verify" if status["enrolled"] else "face_enroll"})
+              {"ip": ip, "portal": body.portal, "next": "face_verify"})
     return {
         "stage": "face",
         "challenge": challenge,
@@ -227,6 +231,16 @@ def login(body: LoginBody, request: Request):
         "ip": ip,
     }
 
+
+def _face_login(customer_id: int) -> bool:
+    """Whether this customer chose a face at registration.
+
+    Seeded demo customers keep the flag at 0, so a walkthrough of the portal is a single
+    password step; anyone who registers goes through the enrolment they asked for.
+    """
+    with session() as conn:
+        rec = conn.execute("SELECT face_login FROM customers WHERE id = ?", (customer_id,)).fetchone()
+    return bool(rec and rec["face_login"])
 
 
 class FaceBody(BaseModel):
@@ -242,9 +256,8 @@ def _open_challenge(body: FaceBody, request: Request) -> tuple[dict, str]:
     claims = crypto.read_session(body.challenge)
     if not claims or claims.get("stage") != "face":
         raise HTTPException(status_code=401, detail="Face challenge expired — sign in again")
-    role = claims.get("role")
-    if role not in ("customer", *access.PRIVILEGED):
-        raise HTTPException(status_code=403, detail="Unknown portal for face verification")
+    if claims.get("role") != "customer":
+        raise HTTPException(status_code=403, detail="Face verification is a customer sign-in step")
     ip = security.client_ip(request)
     # Enforce the window without spending a second slot — this is the same sign-in attempt.
     allowed, message = security.login_guard(ip, claims["email"], consume=False)
@@ -253,12 +266,13 @@ def _open_challenge(body: FaceBody, request: Request) -> tuple[dict, str]:
     return claims, ip
 
 
-def _mint(claims: dict, ip: str) -> dict:
+def _mint(claims: dict, ip: str, *, face_verified: bool = True) -> dict:
     session_claims = {k: v for k, v in claims.items() if k != "stage"}
-    session_claims["fv"] = int(time.time())
-    session_claims["fv_ip"] = ip
+    if face_verified:
+        session_claims["fv"] = int(time.time())
+    session_claims["session_ip"] = ip
     audit.log(claims["email"], claims["role"], "auth.login", f"{claims['role']}:{claims['sub']}",
-              {"ip": ip, "portal": claims["role"], "face": "verified"})
+              {"ip": ip, "portal": claims["role"], "face": "verified" if face_verified else "not_required"})
     security.note_login(claims["email"], ip, True)
     return {"token": crypto.issue_session(session_claims), "user": session_claims}
 

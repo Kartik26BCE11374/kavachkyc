@@ -16,7 +16,6 @@ import {
   LogOut,
   Menu,
   Radio,
-  ScanFace,
   ScrollText,
   Shield,
   ShieldCheck,
@@ -27,7 +26,6 @@ import {
   X,
 } from "lucide-react";
 import { useAuth, useLive } from "../lib/auth";
-import { FACE_TTL_SECONDS } from "../lib/face";
 import { Copilot } from "./Copilot";
 import { Scene } from "./Scene";
 import { useMagnetic } from "../lib/motion";
@@ -122,19 +120,10 @@ export function Shell({
   const [collapsed, setCollapsed] = useState(false);
   const [copilot, setCopilot] = useState(false);
   const [pulse, setPulse] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
   const navigate = useNavigate();
   const nav = navFor(portal);
   const meta = PORTAL_META[portal];
   const copilotMagnet = useMagnetic<HTMLButtonElement>(3);
-
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(t);
-  }, []);
-
-  const faceLeft = user?.fv ? Number(user.fv) * 1000 + FACE_TTL_SECONDS * 1000 - now : 0;
-  const faceStale = faceLeft < 10 * 60 * 1000;
 
   useEffect(() => {
     if (!lastAlert) return;
@@ -310,21 +299,16 @@ export function Shell({
             )}
 
             <div className="ml-auto flex items-center gap-2">
-              {portal !== "customer" && user?.fv && (
+              {portal !== "customer" && user?.session_ip && (
                 <div
-                  className={clsx(
-                    "hidden items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[10px] lg:flex",
-                    faceStale
-                      ? "border-[rgba(251,191,36,0.4)] bg-[rgba(251,191,36,0.09)]"
-                      : "border-[rgba(52,211,153,0.28)] bg-[rgba(52,211,153,0.07)]"
-                  )}
-                  style={{ color: faceStale ? "var(--medium)" : "var(--low)" }}
-                  title={`Face verified ${new Date(Number(user.fv) * 1000).toLocaleTimeString()} from ${user.fv_ip || "this device"} — re-verify before it expires`}
+                  className="hidden items-center gap-1.5 rounded-full border border-[rgba(52,211,153,0.28)] bg-[rgba(52,211,153,0.07)] px-2.5 py-1.5 text-[10px] lg:flex"
+                  style={{ color: "var(--low)" }}
+                  title={`Session pinned to the network it was opened from — any other network ends it`}
                 >
-                  <ScanFace size={11} />
-                  <span className="mono">{user.fv_ip || "—"}</span>
+                  <ShieldCheck size={11} />
+                  <span className="mono">{user.session_ip}</span>
                   <span className="opacity-50">·</span>
-                  <span className="mono">{faceLeft > 0 ? `${Math.max(1, Math.round(faceLeft / 60000))}m` : "expired"}</span>
+                  <span className="mono">bound</span>
                 </div>
               )}
 

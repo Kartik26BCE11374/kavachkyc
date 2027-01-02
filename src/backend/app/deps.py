@@ -1,20 +1,17 @@
-"""Shared FastAPI dependencies: session parsing, face freshness and role guards.
+"""Shared FastAPI dependencies: session parsing, network binding and role guards.
 
-A privileged request is checked twice over, in this order: role claim → face freshness
-(and the network that passed it). Both checks live inside the role guard so a new bank or
+A privileged request is checked in this order: role claim → the network the session was
+opened from. Staff portals authenticate with the password alone (the face step belongs to
+customers who enrolled one), so the binding is what stops a lifted token from walking into
+a console from somewhere else. Both checks live inside the role guard so a new bank or
 admin route cannot ship without them.
 """
 
 from __future__ import annotations
 
-import os
-import time
-
 from fastapi import Depends, Header, HTTPException, Request
 
 from . import access, crypto, security
-
-FACE_TTL_SECONDS = int(os.environ.get("KAVACH_FACE_TTL", str(2 * 3600)))
 
 
 def _deny(status: int, code: str, message: str, **extra) -> HTTPException:
@@ -35,22 +32,23 @@ def current_user(request: Request, authorization: str | None = Header(default=No
     return claims
 
 
-def require_face(request: Request, user: dict) -> None:
+def require_bound_network(request: Request, user: dict) -> None:
+    """Pin a privileged session to the /24 it was opened from.
+
+    The demo runs behind a proxy whose egress address rotates inside one subnet, so the
+    binding is per network rather than per address.
+    """
     if user.get("role") not in access.PRIVILEGED:
         return
-    verified_at = user.get("fv")
-    if not verified_at:
-        raise _deny(403, "face_required", "Face verification required for this portal")
-    if time.time() - float(verified_at) > FACE_TTL_SECONDS:
-        raise _deny(403, "face_expired", "Face verification expired — verify again to continue")
-    # The face step binds the session to the network that passed it, so a token lifted from
-    # a workstation does not walk into the portal from somewhere else.
+    bound_ip = user.get("session_ip")
+    if not bound_ip:
+        raise _deny(403, "binding_required", "This session is not bound to a network — sign in again")
     current = security.client_ip(request)
-    bound = access.net_key(user.get("fv_ip"))
+    bound = access.net_key(bound_ip)
     if bound and access.net_key(current) != bound:
         security.record_event(
             "session.ip_mismatch", "high", user.get("email"), current,
-            {"bound": user.get("fv_ip"), "seen": current, "role": user.get("role")},
+            {"bound": bound_ip, "seen": current, "role": user.get("role")},
         )
         raise _deny(403, "session_ip_changed", "This session was opened from another network — sign in again")
 
@@ -59,33 +57,29 @@ def require(role: str):
     def guard(request: Request, user: dict = Depends(current_user)) -> dict:
         if user.get("role") != role:
             raise _deny(403, "role_mismatch", f"{role} portal access only")
-        require_face(request, user)
+        require_bound_network(request, user)
         return user
 
     return guard
 
 
 def officer_or_admin(request: Request, user: dict = Depends(current_user)) -> dict:
-    """Shared console surface (copilot, live state): officers and oversight only.
-
-    These routes used to hang off ``current_user`` alone, so a bank token that had never
-    passed the face step could still read consortium data.
-    """
+    """Shared console surface (copilot, live state): officers and oversight only."""
     role = user.get("role")
     if role not in access.PRIVILEGED:
         raise _deny(403, "role_mismatch", "Officer or oversight console only")
-    require_face(request, user)
+    require_bound_network(request, user)
     return user
 
 
 def session_user(request: Request, user: dict = Depends(current_user)) -> dict:
-    """Any signed-in role, with the privileged checks applied when the role is staff.
+    """Any signed-in role, with the privileged binding applied when the role is staff.
 
     For the shared surfaces (log viewer, live feed, stream ticket) where customers and
     officers hit the same route and the handler filters rows by role.
     """
     if user.get("role") in access.PRIVILEGED:
-        require_face(request, user)
+        require_bound_network(request, user)
     return user
 
 

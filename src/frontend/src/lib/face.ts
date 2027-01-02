@@ -54,8 +54,6 @@ function hashFrom(gray: number[]): string {
   return hex;
 }
 
-/** Mirrors the backend default (KAVACH_FACE_TTL); the server is the authority. */
-export const FACE_TTL_SECONDS = 2 * 3600;
 
 export interface Sample {
   hash: string;

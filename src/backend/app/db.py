@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS customers (
     pan_token TEXT,
     mobile_token TEXT,
     is_dummy INTEGER NOT NULL DEFAULT 0,
-    is_mule INTEGER NOT NULL DEFAULT 0
+    is_mule INTEGER NOT NULL DEFAULT 0,
+    face_login INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS officers (
@@ -294,6 +295,9 @@ _ADDED_COLUMNS = {
         "mobile_token": "TEXT",
         "is_dummy": "INTEGER NOT NULL DEFAULT 0",
         "is_mule": "INTEGER NOT NULL DEFAULT 0",
+        # Customers who enrolled a face while registering sign in with it; seeded demo
+        # identities and staff do not.
+        "face_login": "INTEGER NOT NULL DEFAULT 0",
     },
 }
 

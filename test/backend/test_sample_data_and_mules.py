@@ -20,6 +20,9 @@ def bank_headers(client):
         json={"email": "officer@hdfcbank.in", "password": "demo1234", "portal": "bank"},
         headers=IP,
     ).json()
+    if stage.get("stage") == "done":  # the officer portals are password-only
+        assert stage["token"]
+        return {"Authorization": f"Bearer {stage['token']}", **IP}
     done = client.post(
         "/api/auth/face/enroll" if not stage["face"]["enrolled"] else "/api/auth/face/verify",
         json={"challenge": stage["challenge"],
@@ -166,5 +169,9 @@ def test_login_still_works_for_every_portal(client):
             headers={"X-Forwarded-For": "198.51.100.240"},
         )
         assert res.status_code == 200, (portal, res.text)
-        assert res.json()["stage"] == "face"
-        assert "token" not in res.json()
+        body = res.json()
+        # Seeded identities never enrolled a face, so the password alone opens the portal.
+        assert body["stage"] == "done"
+        assert body["token"]
+        assert body["user"]["role"] == portal
+        assert "fv" not in body["user"]

@@ -18,7 +18,9 @@ def test_seeded_dataset_has_four_banks_and_twelve_customers(client):
 
     with session() as conn:
         banks = rows(conn.execute("SELECT code FROM banks ORDER BY code"))
-        customers = rows(conn.execute("SELECT id FROM customers"))
+        # Registered accounts (probe customers) carry face_login = 1, so this counts the
+        # seeded rows only, whatever else the suite has signed up along the way.
+        customers = rows(conn.execute("SELECT id FROM customers WHERE face_login = 0"))
         txns = rows(conn.execute("SELECT id FROM transactions"))
 
     assert [b["code"] for b in banks] == ["HDFC", "ICICI", "SBIN", "UTIB"]

@@ -1,15 +1,24 @@
-"""The face gate: a password alone never mints a session for any portal."""
+"""Who sees the face step: customers who enrolled one, and nobody else.
+
+Bank and FIU-IND officers, plus the seeded demo customers, sign in with the password
+alone. Anyone who registers chooses a face during enrolment, and every later sign-in for
+that account is a password followed by a face match.
+"""
 
 from __future__ import annotations
 
-LOOPBACK = {"X-Forwarded-For": "127.0.0.1"}
+import itertools
+
+IP = {"X-Forwarded-For": "127.0.0.1"}
 
 CUSTOMER = ("priya.sharma@example.com", "demo1234")
 OFFICER = ("officer@hdfcbank.in", "demo1234")
 ADMIN = ("admin@fiu.gov.in", "demo1234")
 
+_seen = itertools.count(901)
 
-def _password_only(client, email: str, password: str, portal: str, ip: str) -> dict:
+
+def _login(client, email: str, password: str, portal: str, ip: str = "127.0.0.1") -> dict:
     res = client.post(
         "/api/auth/login",
         json={"email": email, "password": password, "portal": portal},
@@ -19,79 +28,131 @@ def _password_only(client, email: str, password: str, portal: str, ip: str) -> d
     return res.json()
 
 
-def _finish(client, stage: dict, template: str, ip: str) -> dict:
-    path = "/api/auth/face/verify" if stage["face"]["enrolled"] else "/api/auth/face/enroll"
-    res = client.post(
-        path,
-        json={"challenge": stage["challenge"], "template": template, "motion": 6.1},
+def _headers(token: str, ip: str = "127.0.0.1") -> dict:
+    return {"X-Forwarded-For": ip, "Authorization": f"Bearer {token}"}
+
+
+def _registered_customer(client, demo_template) -> tuple[dict, str]:
+    """Register, enrol the face the flow asks for, and hand back the credentials."""
+    n = next(_seen)
+    body = {
+        "name": f"Enrolment Probe {n}",
+        "email": f"enrol.probe{n}@example.com",
+        "password": "test12345",
+        "mobile": f"96{n:08d}",
+        "pan": f"ENROL{n:04d}{chr(65 + n % 26)}",
+        "city": "Kochi",
+    }
+    ip = f"198.51.100.{n % 200}"
+    res = client.post("/api/auth/register", json=body, headers={"X-Forwarded-For": ip})
+    assert res.status_code == 201, res.text
+    template = demo_template(body["email"])
+    done = client.post(
+        "/api/auth/face/enroll",
+        json={"challenge": res.json()["challenge"], "template": template, "motion": 5.9},
         headers={"X-Forwarded-For": ip},
     )
-    assert res.status_code == 200, res.text
-    return res.json()
+    assert done.status_code == 200, done.text
+    return body, template
 
 
-def test_customer_password_returns_a_challenge_and_no_token(client):
-    stage = _password_only(client, *CUSTOMER, "customer", "127.0.0.1")
+def _clear_failures(email: str) -> None:
+    from app import security
+
+    security._failures.pop(email, None)  # noqa: SLF001 - the test just provoked a miss
+
+
+def test_a_seeded_customer_signs_in_with_the_password_alone(client):
+    body = _login(client, *CUSTOMER, "customer")
+
+    assert body["stage"] == "done"
+    assert body["token"]
+    assert "fv" not in body["user"]
+    assert client.get("/api/customer/overview", headers=_headers(body["token"])).status_code == 200
+
+
+def test_a_bank_officer_signs_in_with_the_password_alone(client):
+    body = _login(client, *OFFICER, "bank")
+
+    assert body["stage"] == "done"
+    assert body["user"]["role"] == "bank"
+    assert "fv" not in body["user"]
+    assert body["user"]["session_ip"] == "127.0.0.1"
+    assert client.get("/api/bank/dashboard", headers=_headers(body["token"])).status_code == 200
+
+
+def test_an_fiu_ind_officer_signs_in_with_the_password_alone(client):
+    body = _login(client, *ADMIN, "admin")
+
+    assert body["stage"] == "done"
+    assert body["user"]["role"] == "admin"
+    assert "fv" not in body["user"]
+    assert client.get("/api/admin/overview", headers=_headers(body["token"])).status_code == 200
+
+
+def test_a_registered_customer_must_present_the_face_on_every_sign_in(client, demo_template):
+    who, template = _registered_customer(client, demo_template)
+
+    stage = _login(client, who["email"], who["password"], "customer")
 
     assert stage["stage"] == "face"
     assert "token" not in stage
-    assert stage["challenge"]
+    assert stage["face"]["enrolled"] is True
+
+    done = client.post(
+        "/api/auth/face/verify",
+        json={"challenge": stage["challenge"], "template": template, "motion": 6.1},
+        headers=IP,
+    )
+    assert done.status_code == 200, done.text
+    assert done.json()["user"]["fv"]
+    assert client.get("/api/customer/overview", headers=_headers(done.json()["token"])).status_code == 200
 
 
-def test_customer_session_is_minted_only_after_the_face_matches(client, demo_template):
-    stage = _password_only(client, *CUSTOMER, "customer", "127.0.0.1")
-    session = _finish(client, stage, demo_template(CUSTOMER[0]), "127.0.0.1")
+def test_a_wrong_face_never_mints_a_session(client, demo_template):
+    who, _ = _registered_customer(client, demo_template)
+    stage = _login(client, who["email"], who["password"], "customer")
 
-    assert session["token"]
-    overview = client.get("/api/customer/overview", headers={**LOOPBACK, "Authorization": f"Bearer {session['token']}"})
-    assert overview.status_code == 200
-
-
-def test_wrong_face_is_refused(client):
-    stage = _password_only(client, "rahul.verma@example.com", "demo1234", "customer", "127.0.0.1")
     res = client.post(
         "/api/auth/face/verify",
         json={"challenge": stage["challenge"], "template": "0000000000000000", "motion": 6.0},
-        headers={"X-Forwarded-For": "127.0.0.1"},
+        headers=IP,
     )
 
     assert res.status_code == 401
-
-    from app import security
-
-    security._failures.pop("rahul.verma@example.com", None)  # noqa: SLF001 - this was a deliberate miss
+    _clear_failures(who["email"])
 
 
-def test_bad_password_never_reaches_the_face_step(client):
+def test_a_bad_password_never_mints_a_session_for_any_portal(client):
+    for (email, _), portal in ((CUSTOMER, "customer"), (OFFICER, "bank"), (ADMIN, "admin")):
+        res = client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "wrong-password", "portal": portal},
+            headers=IP,
+        )
+        assert res.status_code == 401, portal
+
+
+def test_the_face_endpoints_refuse_a_staff_challenge(client, demo_template):
+    from app import crypto
+
+    forged = crypto.issue_session(
+        {"role": "bank", "sub": 1, "email": OFFICER[0], "stage": "face"}, ttl=60
+    )
     res = client.post(
-        "/api/auth/login",
-        json={"email": CUSTOMER[0], "password": "wrong-password", "portal": "customer"},
-        headers={"X-Forwarded-For": "127.0.0.1"},
+        "/api/auth/face/enroll",
+        json={"challenge": forged, "template": demo_template(OFFICER[0]), "motion": 6.0},
+        headers=IP,
     )
 
-    assert res.status_code == 401
+    assert res.status_code == 403
 
 
-def test_bank_officer_needs_password_and_face(client, demo_template):
-    stage = _password_only(client, *OFFICER, "bank", "127.0.0.1")
-    session = _finish(client, stage, demo_template(OFFICER[0]), "127.0.0.1")
-
-    dashboard = client.get("/api/bank/dashboard", headers={**LOOPBACK, "Authorization": f"Bearer {session['token']}"})
-    assert dashboard.status_code == 200
-
-
-def test_admin_needs_password_and_face(client, demo_template):
-    stage = _password_only(client, *ADMIN, "admin", "127.0.0.1")
-    session = _finish(client, stage, demo_template(ADMIN[0]), "127.0.0.1")
-
-    overview = client.get("/api/admin/overview", headers={**LOOPBACK, "Authorization": f"Bearer {session['token']}"})
-    assert overview.status_code == 200
-
-
-def test_expired_or_forged_challenge_is_refused(client, demo_template):
+def test_an_expired_or_forged_challenge_is_refused(client, demo_template):
     res = client.post(
         "/api/auth/face/verify",
         json={"challenge": "not-a-session", "template": demo_template(CUSTOMER[0]), "motion": 6.0},
+        headers=IP,
     )
 
     assert res.status_code == 401

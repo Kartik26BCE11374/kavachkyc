@@ -20,6 +20,8 @@ def _token(client, email: str, portal: str, demo_template) -> str:
         json={"email": email, "password": "demo1234", "portal": portal},
         headers=LOOPBACK,
     ).json()
+    if stage.get("stage") == "done":
+        return stage["token"]
     path = "/api/auth/face/verify" if stage["face"]["enrolled"] else "/api/auth/face/enroll"
     return client.post(
         path,

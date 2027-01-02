@@ -62,9 +62,10 @@ KavachKYC resolves the tension: **correlation on tokens, custody at the bank, ov
 
 **Platform**
 
-- Two-gate privileged sign-in: a face check no portal can skip, then a session pinned to the network
-  that passed it — a stolen token cannot be replayed from elsewhere.
-- Customer self-registration with mandatory face enrolment — no session exists before a face is enrolled.
+- Password sign-in for the bank and FIU-IND consoles, with every privileged session pinned to the network
+  it was opened from — a stolen token cannot be replayed from elsewhere.
+- Customer self-registration with mandatory face enrolment — no session exists before a face is enrolled,
+  and each later sign-in for that account pairs the password with a face match.
 - A new registration instantly seeds realistic sample activity plus exactly two demo mule accounts, so the
   bank console has something to detect from the first sign-in.
 - Hash-chained audit log with live chain verification, plus a live transaction stream over SSE.
@@ -79,7 +80,7 @@ KavachKYC resolves the tension: **correlation on tokens, custody at the bank, ov
 | Frontend | React 18, TypeScript, Vite 5, Tailwind CSS 4, React Router, hand-rolled SVG charts |
 | UI layer | Design-token theme, canvas network field, CSS-only ambient depth, reduced-motion aware |
 | Crypto | HMAC-SHA256 tokenisation, per-bank AES-CTR-style vault keystreams, PBKDF2 password hashing |
-| Face step | 64-bit dHash computed on-device from `<canvas>` frames, Hamming matching server-side |
+| Face step (customer enrolment) | 64-bit dHash computed on-device from `<canvas>` frames, Hamming matching server-side |
 | AI | Local isolation-forest scorer plus grounded narrative templates (optionally phrased by an LLM) |
 | Packaging | Docker Compose: nginx front service + Python API service |
 | Tests | pytest + Starlette TestClient (backend), Vitest (frontend) |
@@ -100,8 +101,8 @@ flowchart TB
     end
 
     subgraph Back["backend service · FastAPI :8000"]
-        Bind["Session binding<br/>face step · network pin"]
-        Auth["Auth<br/>password → face challenge → session"]
+        Bind["Session binding<br/>network pin"]
+        Auth["Auth<br/>password → session<br/>customers: + face"]
         Risk["Detection engine<br/>8 rules on tokens"]
         AI["AI scorer + narratives"]
         Audit["Hash-chained audit log"]
@@ -127,8 +128,8 @@ flowchart TB
 |---|---|
 | **front service** (`src/frontend`, `docker/frontend.Dockerfile`) | Serves the built SPA and proxies `/api` to the backend, so the browser talks to one origin and the client IP survives as `X-Forwarded-For`. |
 | **backend service** (`src/backend`, `docker/backend.Dockerfile`) | FastAPI app: session binding, auth, AML rules, AI scoring, audit chain, SSE live stream. Seeds a deterministic demo dataset on first boot. |
-| **Session binding** (`src/backend/app/access.py`) | No address allow list — the portals answer from anywhere. Authenticity rests on the face step plus a session pinned to the /24 that passed it, re-checked on every privileged request. |
-| **Auth** (`src/backend/app/routers/auth.py`, `face.py`) | A password never mints a session: every portal steps up to a face challenge, then a short-lived session carrying a face-freshness claim. |
+| **Session binding** (`src/backend/app/access.py`) | No address allow list — the portals answer from anywhere. Authenticity rests on a session pinned to the /24 it was opened from, re-checked on every privileged request, plus the face step for customer accounts that enrolled one. |
+| **Auth** (`src/backend/app/routers/auth.py`, `face.py`) | The consoles take a password and hand back a network-pinned session. A customer who enrolled a face gets a challenge instead, and only a matching face mints the token. |
 | **Tokenisation** (`src/backend/app/crypto.py`) | `HMAC-SHA256(value, platform_key)` → namespaced `tok_…`, plus masked labels such as `XXXXXX821L`. |
 | **Vaults** (`src/backend/app/crypto.py`) | Raw KYC is encrypted with a keystream derived from the *bank's* key and stored as an opaque blob, so the platform cannot decrypt it. |
 | **Detection engine** (`src/backend/app/risk.py`) | Eight typologies over tokenised metadata, per-bank thresholds, incremental rebuild. |
@@ -192,7 +193,7 @@ Then open **http://localhost:3000**.
 
 The command builds both images, starts the API, waits for its health check, then serves the UI. The first
 boot seeds the demo database into the `kavach-data` volume, so the platform is usable immediately. Sign in
-with any seeded account below, click **Use demo template** at the face step, and you are in.
+with any seeded account below — the password is all those identities ask for — and you are in.
 
 | Portal | Address | Notes |
 |---|---|---|
@@ -202,8 +203,10 @@ with any seeded account below, click **Use demo template** at the face step, and
 | Bank (ICICI) | `officer@icicibank.in` | shows an overdue RFI |
 | FIU-IND | `admin@fiu.gov.in` | consortium oversight, no PII |
 
-You can also register a brand new customer from the login screen: registration returns a face challenge
-and no session, and the first dashboard only appears once the face is enrolled.
+You can also register a brand new customer from the login screen. That account enrols a face: registration
+returns a challenge and no session, the first dashboard only appears once the face is enrolled, and every
+sign-in after that asks for the password and then the face. Camera-less machines get a **Use demo template**
+button in the capture panel.
 
 ### Settings
 
@@ -220,7 +223,6 @@ Copy `.env.example` to `.env` to change any of these; the defaults are the demo 
 | `KAVACH_ALLOWED_ORIGINS` | unset | Extra cross-origin callers; unset means same-origin only, which is what the single-origin deployment needs. |
 | `KAVACH_FACE_MAX_DISTANCE` | `12` | dHash Hamming ceiling for a face match. |
 | `KAVACH_FACE_MIN_MOTION` | `1.5` | Minimum liveness motion; a still photo scores near zero. |
-| `KAVACH_FACE_TTL` | `7200` | Seconds a face check stays fresh. |
 | `KAVACH_LLM_API_KEY` | unset | Optional external LLM for narrative phrasing. |
 
 ---
@@ -258,7 +260,7 @@ demo data.
 |---|---|
 | `test/backend/test_health.py` | Audit chain verifies, seeded dataset is intact, security headers are sent. |
 | `test/backend/test_registration.py` | Registration returns a face challenge and no session, stores masks only, seeds consent defaults, rejects malformed/duplicate/staff emails, throttles abuse. |
-| `test/backend/test_face_gate.py` | A password alone never mints a token for any portal; a wrong face or forged challenge is refused. |
+| `test/backend/test_face_gate.py` | Staff and seeded customers sign in with the password alone; registered customers must match their face, and a wrong face, a forged challenge or a staff challenge on the customer face endpoints is refused. |
 | `test/backend/test_privacy.py` | No portal response contains a raw PAN, mobile or email; vault blobs are unreadable at rest. |
 | `test/backend/test_risk_engine.py` | Planted typologies fire, clean customers stay below threshold, rule codes are the documented set; the anomaly feature matches its brute-force reference and the forest is not retrained by every ingested row. |
 | `test/backend/test_login_throttle.py` | Per-address throttling answers 429 once the window is spent. |
@@ -307,10 +309,10 @@ for that bank only. Scores are blended with the AI percentile before ranking.
 
 | Control | Where |
 |---|---|
-| Two-gate privileged sign-in (face, then a session bound to that network) | `src/backend/app/access.py`, `routers/auth.py` |
-| Face enrolment required before a new customer gets a session | `routers/auth.py` |
+| Privileged sign-in mints a session bound to the network it was opened from | `src/backend/app/access.py`, `routers/auth.py` |
+| Face enrolment required before a new customer gets a session, and a face match on every later sign-in for that account | `routers/auth.py` |
 | Liveness measurement required — a still photo cannot enrol or verify | `src/frontend/src/lib/face.ts`, `app/face.py` |
-| Session carries face-freshness plus the network that passed it; both re-checked per request | `app/deps.py`, `app/access.py` |
+| Customer face step is customer-only; the session carries the network it was opened from, re-checked per request | `app/deps.py`, `app/access.py` |
 | Short-lived, single-purpose stream ticket for SSE (never the session in a URL) | `routers/live.py` |
 | Sliding-window login throttle, per-identity lockout, per-route throttles | `app/security.py` |
 | CSP, frame denial, nosniff, referrer policy, body-size cap | `app/security.py`, `docker/frontend.Dockerfile` |
@@ -331,7 +333,7 @@ Every row states the finding, the fix and the test that keeps it fixed. Tests li
 | 5 | CORS | Was `allow_origins=["*"]` **with** `allow_credentials=True`. Now no CORS grant at all (single-origin app); opt in with `KAVACH_ALLOWED_ORIGINS`, credentials off. | Same-origin by default | `test_5_*` |
 | 6 | RCE | No `eval`/`exec`/`pickle`/`yaml.load`/`subprocess`; vault payloads stay data. | No dynamic execution | `test_6_*` |
 | 7 | Prompt injection | Copilot text could steer intent selection with no refusal path. Now a marker tripwire refuses and logs the attempt, and the copilot stays scoped whatever the text says. | Treat input as data, log attempts | `test_7_*` |
-| 8 | Session hijacking | Token in `localStorage`, 12 h TTL, `fv_ip` recorded but never checked; a live-stream ticket was accepted as a full session. Now 4 h default (`KAVACH_SESSION_TTL`), pinned to the network that passed the face check, and scope tokens are rejected. Pinning is per /24 (IPv4) or /64 (IPv6) because the demo front end's egress address rotates — a token carried to another network still fails, a NAT rebind does not. | Pinned, short, single-purpose | `test_8_*` |
+| 8 | Session hijacking | Token in `localStorage`, 12 h TTL, the client address recorded but never checked; a live-stream ticket was accepted as a full session. Now 4 h default (`KAVACH_SESSION_TTL`), pinned to the network the session was opened from, and scope tokens are rejected. Pinning is per /24 (IPv4) or /64 (IPv6) because the demo front end's egress address rotates — a token carried to another network still fails, a NAT rebind does not. | Pinned, short, single-purpose | `test_8_*` |
 | 9 | Exposed API keys | `/api/auth/demo-accounts` was unauthenticated and returned the shared demo password. Now gated by `KAVACH_DEMO_MODE`, throttled, and returns identities only. | Gate demo affordances | `test_9_*` |
 | 10 | Unauthenticated endpoints | Nine public routes by design; everything else demands a session. | Default deny | `test_10_*` |
 | 11 | Mass assignment | Every body is an explicit model and `extra="forbid"` wherever a dict is merged; `role` never comes from a body. | Allow-list fields | `test_11_*` |
@@ -339,7 +341,7 @@ Every row states the finding, the fix and the test that keeps it fixed. Tests li
 | 13 | Public storage | SQLite plus a static mount of `dist`; the SPA fallback resolves and rejects traversal. | No bucket, traversal checked | `test_13_*` |
 | 14 | Input validation | Lengths, patterns, ranges and finite numbers on every body; 256 KB body cap; 422 shape that does not echo input. | Constrain at the edge | `test_14_*` |
 | 15 | File uploads | No upload endpoint; the only generated file is JSON built server-side. | No upload path | `test_15_*` |
-| 16 | Excessive AI permissions | The copilot has no tools, no write SQL, and needs a face-verified officer session. | Read-only, guarded | `test_16_*` |
+| 16 | Excessive AI permissions | The copilot has no tools, no write SQL, and needs a bank or FIU-IND session bound to the network it was opened from. | Read-only, guarded | `test_16_*` |
 | 17 | Privilege escalation | Roles come from the staff tables at sign-in; each portal compares an exact role. | Role from source of truth | `test_17_*` |
 | 18 | Auth bypass | A password alone returns a challenge, never a token; liveness is now mandatory, so a staged photo cannot finish the step. | Two-gate, mandatory liveness | `test_18_*` |
 | 19 | Test admin account | `admin@fiu.gov.in` exists only because demo mode is on; with `KAVACH_DEMO_MODE=0` the seed installs random secrets instead and the app refuses to start without real keys. | Demo switch | `test_19_*` |
@@ -381,8 +383,8 @@ Every row states the finding, the fix and the test that keeps it fixed. Tests li
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/auth/register` | Create a customer, return a face challenge (no session) |
-| `POST /api/auth/login` | Password step, returns a face challenge |
-| `POST /api/auth/face/enroll`, `/api/auth/face/verify` | Complete the face step, mint the session |
+| `POST /api/auth/login` | Password step: a session for staff and seeded customers, a face challenge for a customer who enrolled one |
+| `POST /api/auth/face/enroll`, `/api/auth/face/verify` | Complete the customer face step, mint the session |
 | `GET /api/customer/overview` | Masked KYC status, consents, footprint |
 | `GET /api/bank/dashboard`, `/api/bank/alerts` | Officer console data |
 | `POST /api/bank/registry/action` | Hold or block a VPA |

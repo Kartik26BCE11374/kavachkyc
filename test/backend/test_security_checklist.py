@@ -17,7 +17,7 @@ DEMO_PASSWORD = "demo1234"
 
 
 def _session(client, email: str, portal: str, template_for: str) -> dict:
-    """Walk the full two-stage sign-in and return the session headers."""
+    """Sign in and return the session headers, whatever the portal asks for."""
     stage = client.post(
         "/api/auth/login",
         json={"email": email, "password": DEMO_PASSWORD, "portal": portal},
@@ -25,6 +25,8 @@ def _session(client, email: str, portal: str, template_for: str) -> dict:
     )
     assert stage.status_code == 200, stage.text
     body = stage.json()
+    if body.get("stage") == "done":  # staff and seeded customers: password only
+        return {"Authorization": f"Bearer {body['token']}"}
     challenge = body["challenge"]
     from app.face import demo_template
 
@@ -36,6 +38,40 @@ def _session(client, email: str, portal: str, template_for: str) -> dict:
     )
     assert done.status_code == 200, done.text
     return {"Authorization": f"Bearer {done.json()['token']}"}
+
+
+def _registered_customer(client) -> dict:
+    """A customer who went through registration, so the face step applies to them."""
+    import itertools
+
+    n = next(itertools.count(7000 + len(_registered)))
+    _registered.append(n)
+    body = {
+        "name": f"Checklist Probe {n}",
+        "email": f"checklist.probe{n}@example.com",
+        "password": "test12345",
+        "mobile": f"95{n:08d}",
+        "pan": f"CHKLS{n % 10000:04d}{chr(65 + n % 26)}",
+        "city": "Indore",
+    }
+    res = client.post("/api/auth/register", json=body, headers={"X-Forwarded-For": f"198.51.100.{n % 200}"})
+    assert res.status_code == 201, res.text
+    enrolled = client.post(
+        "/api/auth/face/enroll",
+        json={"challenge": res.json()["challenge"], "template": _demo_hash(body["email"]), "motion": 5.7},
+        headers=IP,
+    )
+    assert enrolled.status_code == 200, enrolled.text
+    return body
+
+
+_registered: list[int] = []
+
+
+def _demo_hash(seed: str) -> str:
+    from app.face import demo_template
+
+    return demo_template(seed)
 
 
 @pytest.fixture(scope="module")
@@ -228,7 +264,7 @@ def test_7_record_content_cannot_reprogram_the_copilot(client, bank_headers):
 # --------------------------------------------------------------------------- #
 # 8. Session hijacking
 # --------------------------------------------------------------------------- #
-def test_8_a_session_is_bound_to_the_network_that_passed_the_face_check(client, bank_headers):
+def test_8_a_session_is_bound_to_the_network_it_was_opened_from(client, bank_headers):
     res = client.get("/api/bank/dashboard", headers={**bank_headers, "X-Forwarded-For": "198.51.100.7"})
     assert res.status_code == 403
     assert res.json()["detail"]["code"] == "session_ip_changed"
@@ -503,36 +539,40 @@ def test_17_escalating_portal_at_login_does_not_change_the_role(client):
 # --------------------------------------------------------------------------- #
 # 18. Authentication bypass
 # --------------------------------------------------------------------------- #
-def test_18_the_password_stage_alone_never_opens_a_session(client):
-    res = client.post(
+def test_18_a_face_challenge_is_never_a_session(client):
+    """The intermediate token is single-purpose: it opens the face step and nothing else."""
+    who = _registered_customer(client)
+    stage = client.post(
         "/api/auth/login",
-        json={"email": "officer@hdfcbank.in", "password": DEMO_PASSWORD, "portal": "bank"},
+        json={"email": who["email"], "password": who["password"], "portal": "customer"},
         headers=IP,
-    )
-    body = res.json()
-    assert body["stage"] == "face"
-    assert "token" not in body
-    challenge = {"Authorization": f"Bearer {body['challenge']}"}
-    assert client.get("/api/bank/dashboard", headers={**challenge, **IP}).status_code == 401
+    ).json()
+
+    assert stage["stage"] == "face"
+    assert "token" not in stage
+    pending = {"Authorization": f"Bearer {stage['challenge']}"}
+    assert client.get("/api/customer/overview", headers={**pending, **IP}).status_code == 401
+    assert client.get("/api/auth/me", headers={**pending, **IP}).status_code == 401
 
 
 def test_18_face_step_requires_a_liveness_measurement(client):
     from app.face import demo_template
 
+    who = _registered_customer(client)
     stage = client.post(
         "/api/auth/login",
-        json={"email": "officer@hdfcbank.in", "password": DEMO_PASSWORD, "portal": "bank"},
+        json={"email": who["email"], "password": who["password"], "portal": "customer"},
         headers=IP,
     ).json()
     without_motion = client.post(
         "/api/auth/face/verify",
-        json={"challenge": stage["challenge"], "template": demo_template("officer@hdfcbank.in")},
+        json={"challenge": stage["challenge"], "template": demo_template(who["email"])},
         headers=IP,
     )
     assert without_motion.status_code == 422  # a still image cannot sign in
     still = client.post(
         "/api/auth/face/verify",
-        json={"challenge": stage["challenge"], "template": demo_template("officer@hdfcbank.in"), "motion": 0.0},
+        json={"challenge": stage["challenge"], "template": demo_template(who["email"]), "motion": 0.0},
         headers=IP,
     )
     assert still.status_code == 400

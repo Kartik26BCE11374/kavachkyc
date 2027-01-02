@@ -14,7 +14,7 @@ export interface User {
   bank_name?: string;
   title?: string;
   fv?: number;
-  fv_ip?: string;
+  session_ip?: string;
 }
 
 export interface FaceChallenge {

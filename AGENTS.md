@@ -65,8 +65,8 @@ prototype history, so a fast-forward push works as soon as a write-capable token
 break by accident:
 
 - **Guards are dependencies, not inline checks.** `bank_only`/`admin_only`/`officer_or_admin`
-  each enforce role → face freshness → the /24 that passed the face check. A new privileged
-  route must use them; `current_user` alone is for the customer app.
+  each enforce role → the /24 the session was opened from (`session_ip`, set at sign-in). A new
+  privileged route must use them; `current_user` alone is for the customer app.
 - **Tenant scope on every query.** SQLite has no RLS. Bank-facing reads filter on
   `bank_id`; the shared Negative UPI Registry filters writes on `reported_by`. The AI copilot
   takes `bank_id` and scopes subject lookups, scores and aggregates to it (`None` = oversight).
@@ -76,8 +76,8 @@ break by accident:
 - **Demo affordances are switches.** `KAVACH_DEMO_MODE=0` disables `/api/auth/demo-accounts`,
   randomises the seeded passwords, and makes a missing `KAVACH_PLATFORM_KEY` fatal at import.
 - **No address allow list.** The portals answer from anywhere; there is no `ip_allowlist` table and
-  no access-request queue. Authenticity rests on the face step plus a session pinned to the /24 that
-  passed it (`access.parse_ip` / the `fv_ip` claim), which is why the demo proxy's shifting egress
+  no access-request queue. Authenticity rests on a session pinned to the /24 it was opened from
+  (`access.parse_ip` / the `session_ip` claim), which is why the demo proxy's shifting egress
   (10.1.1.58 → 10.1.1.186 observed) still needs a /24 rather than an exact address.
 - **The anomaly model caches on a clock, not on row count.** The live-ingestion simulator writes
   transactions continuously, so a count-keyed cache retrained the forest on almost every request.
@@ -100,11 +100,11 @@ break by accident:
 | Client-IP parsing + session-to-network binding | `src/backend/app/access.py` |
 | Sample activity seeded on registration | `src/backend/app/sample.py` |
 | Demo mule accounts + fan-in/pass-through scoring | `src/backend/app/mules.py` |
-| Self-registration endpoint + two-step login/face stage | `src/backend/app/routers/auth.py` |
+| Self-registration, password login, customer face stage | `src/backend/app/routers/auth.py` |
 | Face templates: dHash enrolment, Hamming matching | `src/backend/app/face.py` |
 | Central CKYC record (submit → CERSAI number → verify) | `src/backend/app/ckyc.py` |
 | Deterministic demo dataset | `src/backend/app/seed.py` |
-| Session parsing, face freshness + address guards | `src/backend/app/deps.py` |
+| Session parsing + role and network-binding guards | `src/backend/app/deps.py` |
 | HTTP layer | `src/backend/app/routers/{auth,access,ckyc,customer,bank,admin,live,ai,logs}.py` |
 
 Frontend: `src/App.tsx` (routes + role guards), `src/components/Shell.tsx` (nav per portal, session badge),
@@ -116,17 +116,18 @@ pages under `src/pages/{customer,bank,admin}` plus `Logs.tsx`.
 - **Never expose raw identifiers.** New endpoints must project tokens (`tok_…`) and masked labels
   (`XXXXXX821L`, `ra***@okl`) only. The admin portal must never join `vault_kyc`.
 - **Privileged routes inherit two gates.** `bank_only` / `admin_only` come from `deps.require()`, which runs
-  role → `require_face` (`fv` claim freshness) → the network binding inside `deps`. Never hand-roll a guard
-  for those portals or the face/binding step silently disappears.
-- **Every login is two-step.** `POST /api/auth/login` returns `{"stage":"face","challenge":…}` for all three
-  portals and never a session; the session is minted by `/api/auth/face/verify` (or `/face/enroll` when
-  `face.enrolled` is false). Scripted checks must finish that step. The template a camera-less demo capture
-  sends is `demoHash(email)` from `src/frontend/src/lib/face.ts`; `face.demo_template()` is the exact Python
-  mirror — use it for scripted sign-ins and keep the two in step (JS int32/float64 semantics matter).
+  role → `require_bound_network` (`session_ip` claim). Never hand-roll a guard for those portals or the
+  binding silently disappears.
+- **Login is one step for staff, two for registered customers.** `POST /api/auth/login` returns
+  `{"stage":"done","token":…}` for the bank and FIU-IND portals and for seeded customers, and
+  `{"stage":"face","challenge":…}` for a customer with `face_login` set and a template on file — that
+  second case is minted by `/api/auth/face/verify`. Scripted sign-ins must branch on `stage`; the template
+  a camera-less demo capture sends is `demoHash(email)` from `src/frontend/src/lib/face.ts`, and
+  `face.demo_template()` is the exact Python mirror (JS int32/float64 semantics matter).
 - **Customers self-register, then enrol.** `POST /api/auth/register` takes name, email, password, 10-digit
   mobile, PAN and optional city, stores only masks (`pan_masked`, `mobile_masked`, `email_masked`), seeds the
   DPDP consent defaults in `auth.DEFAULT_CONSENTS` (KYC / regulatory reporting / retention on, cross-bank
-  scoring and marketing off), and returns the same `stage: "face"` challenge. No session exists until that
+  scoring and marketing off), and returns a `stage: "face"` challenge. No session exists until that
   enrolment lands, so `customers.password_hash` alone never gets anyone in. Registration is throttled to five
   completed accounts per address per ten minutes (`security.registration_guard` / `note_registration`) and
   rejects emails that already belong to a bank or FIU-IND login.
@@ -134,19 +135,23 @@ pages under `src/pages/{customer,bank,admin}` plus `Logs.tsx`.
   16-hex validation in `face.py`; do not start accepting frames server-side.
 - **A failed face is a failed credential.** `face_verify` calls `security.note_failure(email)`, so five bad
   frames lock the identity exactly like five bad passwords; `security.login_guard` also runs inside
-  `_open_challenge`. Face freshness defaults to 2 h (`KAVACH_FACE_TTL`) and `lib/face.ts` mirrors that
-  number for the badge countdown — change both together.
-- **The customer portal is face-gated too.** Since self-registration, a customer's masked view opens only
-  after the face step, and the CKYC submission re-uses the same template.
+  `_open_challenge`.
+- **Only registered customers see the face step.** `customers.face_login` is set to 1 by `register()` and
+  left at 0 by the seed, and `login()` asks for a face only when that flag *and* an enrolled template are
+  both present. Bank and FIU-IND officers sign in with the password alone. Do not infer the step from
+  "a template exists" — the seeded CKYC customer has one and still signs in with the password.
+- **The face endpoints are customer-only.** `_open_challenge` rejects any role but `customer`, so a forged
+  staff challenge cannot enroll or verify. The CKYC in-app capture goes through `ckyc.record_face`, not
+  through these routes.
 - **Session binding keys on the proxy-reported address.** `security.client_ip` reads the first
   `X-Forwarded-For` hop; tests should set that header instead of trying to bind a real interface.
 - **Reseeding clears face templates.** The first sign-in after a reseed re-enrols the caller's face, so
   local demos keep working. Seeded templates use `face.demo_template(email)`, so the "Use demo template"
   button in `FaceCapture` matches them.
-- **A session is bound to the network that passed the face step, not to the workstation.** A rebuilt
-  container or a new proxy hop hands the caller a different NAT address; the binding compares /24s, and a
-  token minted off-network (e.g. by a script with a different `X-Forwarded-For`) is rejected — mint demo
-  tokens with the same header the browser will send.
+- **A session is bound to the network it was opened from, not to the workstation.** A rebuilt container or
+  a new proxy hop hands the caller a different NAT address; the binding compares /24s, and a token minted
+  off-network (e.g. by a script with a different `X-Forwarded-For`) is rejected — mint demo tokens with the
+  same header the browser will send.
 - **Bank scoping is mandatory.** Officer routes filter by `user["bank_id"]`; do not trust client input.
 - **Audit everything mutating.** Use `audit.log(...)`; rows with empty hashes are sealed by `seal_chain()`.
 - **Consent gate.** Cross-bank rules must skip subjects without `cross_bank_risk_scoring` consent and
