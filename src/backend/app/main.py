@@ -15,7 +15,7 @@ from . import audit, security
 from . import live
 from .db import DB_PATH, init_db
 from .security import SecurityMiddleware
-from .routers import admin, ai, auth, bank, ckyc, customer, live as live_router, logs
+from .routers import access, admin, ai, auth, bank, ckyc, customer, live as live_router, logs
 
 DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 
@@ -80,6 +80,7 @@ async def invalid_request(request: Request, exc: RequestValidationError) -> JSON
 
 
 app.include_router(auth.router)
+app.include_router(access.router)
 app.include_router(ckyc.router)
 app.include_router(customer.router)
 app.include_router(bank.router)

@@ -25,6 +25,7 @@ import { AdminRfi } from "./pages/admin/Rfi";
 import { AdminRegistry } from "./pages/admin/Registry";
 import { AdminAi } from "./pages/admin/Ai";
 import { AdminSecurity } from "./pages/admin/Security";
+import { AdminAccess } from "./pages/admin/Access";
 
 const HOME: Record<Role, string> = {
   customer: "/app/customer",
@@ -67,6 +68,7 @@ export default function App() {
       <Route path="/app/admin/ai" element={<Guard portal="admin"><AdminAi /></Guard>} />
       <Route path="/app/admin/logs" element={<Guard portal="admin"><LogsPage /></Guard>} />
       <Route path="/app/admin/security" element={<Guard portal="admin"><AdminSecurity /></Guard>} />
+      <Route path="/app/admin/access" element={<Guard portal="admin"><AdminAccess /></Guard>} />
 
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>

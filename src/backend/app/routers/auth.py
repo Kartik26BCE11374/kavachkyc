@@ -7,7 +7,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import audit, crypto, face, sample, security
+from .. import access, audit, crypto, face, sample, security
 from ..db import rows, session
 from ..deps import current_user
 from ..risk import rebuild_alerts
@@ -160,6 +160,25 @@ def login(body: LoginBody, request: Request):
     allowed, reason = security.api_guard("auth.login", ip, limit=40, window=60)
     if not allowed:
         raise HTTPException(status_code=429, detail=reason)
+
+    # The perimeter stands in front of the privileged portals only: an unlisted address is
+    # told so before it learns anything about the credentials.
+    if body.portal in access.PRIVILEGED:
+        access.bootstrap_owner(ip)
+        permitted, why = access.allowed(ip, body.portal)
+        if not permitted:
+            security.record_event("ip.blocked", "high", email, ip, {"portal": body.portal, "stage": "login"})
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "ip_blocked",
+                    "message": "This address is not on the portal allow list",
+                    "ip": ip,
+                    "portal": body.portal,
+                    "reason": why,
+                    "pending": bool(access.pending_for(ip)),
+                },
+            )
 
     with session() as conn:
         if body.portal == "customer":

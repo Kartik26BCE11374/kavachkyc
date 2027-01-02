@@ -75,10 +75,18 @@ break by accident:
   Infinity (`1e999`) and Starlette's default 422 handler would turn that into a 500.
 - **Demo affordances are switches.** `KAVACH_DEMO_MODE=0` disables `/api/auth/demo-accounts`,
   randomises the seeded passwords, and makes a missing `KAVACH_PLATFORM_KEY` fatal at import.
-- **No address allow list.** The portals answer from anywhere; there is no `ip_allowlist` table and
-  no access-request queue. Authenticity rests on a session pinned to the /24 it was opened from
-  (`access.parse_ip` / the `session_ip` claim), which is why the demo proxy's shifting egress
-  (10.1.1.58 → 10.1.1.186 observed) still needs a /24 rather than an exact address.
+- **The perimeter is two layers, both in `app/access.py`.** `ip_allowlist` gates the bank and
+  FIU-IND portals (`allowed`/`require_ip`); `access_requests` is the queue an unlisted address
+  fills and FIU-IND drains from `/app/admin/access`. Separately every privileged session is pinned
+  to the /24 it was opened from (`session_ip` claim), which is why the demo proxy's shifting egress
+  (10.1.1.58 → 10.1.1.186 observed) needs a /24 rather than an exact address. Loopback is open for
+  health checks and operations, and the first non-loopback caller auto-enrols its block as owner
+  until the first entry exists — the RFC1918 site network for a private caller (observed egress
+  10.1.0.240 and 10.2.22.152, so a /16 is not enough), a /24 otherwise. It never fires twice, so
+  revoking every entry really closes the perimeter. The client address comes from the last proxy
+  hop, so a spoofed `X-Forwarded-For` cannot walk through the list. `KAVACH_IP_ALLOWLIST=0`
+  turns the perimeter off entirely, `KAVACH_ALLOW_LOOPBACK=0` closes loopback, `KAVACH_IP_BOOTSTRAP=0`
+  disables the auto-enrolment (the test suite sets it).
 - **The anomaly model caches on a clock, not on row count.** The live-ingestion simulator writes
   transactions continuously, so a count-keyed cache retrained the forest on almost every request.
   `MODEL_REFRESH_SECONDS = 30` plus a customer-count check keeps `/api/ai/scores` at ~0.1 s.
@@ -97,7 +105,7 @@ break by accident:
 | Isolation-forest scorer, narratives, grounded assistant | `src/backend/app/ai.py` |
 | Pub/sub bus + transaction simulator | `src/backend/app/live.py` |
 | Security middleware, headers, traffic monitor | `src/backend/app/security.py` |
-| Client-IP parsing + session-to-network binding | `src/backend/app/access.py` |
+| Client-IP parsing, allow list, access requests, session binding | `src/backend/app/access.py` |
 | Sample activity seeded on registration | `src/backend/app/sample.py` |
 | Demo mule accounts + fan-in/pass-through scoring | `src/backend/app/mules.py` |
 | Self-registration, password login, customer face stage | `src/backend/app/routers/auth.py` |

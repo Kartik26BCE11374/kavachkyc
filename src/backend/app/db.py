@@ -261,7 +261,38 @@ CREATE TABLE IF NOT EXISTS account_limits (
     UNIQUE (bank_id, customer_id)
 );
 
+-- Network perimeter in front of the bank and FIU-IND portals. ``cidr`` holds a single
+-- address or a block; ``portal`` is 'all', 'bank' or 'admin'.
+CREATE TABLE IF NOT EXISTS ip_allowlist (
+    id INTEGER PRIMARY KEY,
+    cidr TEXT NOT NULL,
+    portal TEXT NOT NULL DEFAULT 'all',
+    label TEXT,
+    added_by TEXT,
+    added_at TEXT,
+    active INTEGER NOT NULL DEFAULT 1
+);
+
+-- An address that is not listed can ask for access; FIU-IND approves or denies from the
+-- oversight portal, and an approval writes the matching allow-list entry.
+CREATE TABLE IF NOT EXISTS access_requests (
+    id INTEGER PRIMARY KEY,
+    ip TEXT NOT NULL,
+    portal TEXT NOT NULL,
+    bank_code TEXT,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    reason TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT,
+    decided_by TEXT,
+    decided_at TEXT,
+    note TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_tx_customer ON transactions (customer_id);
+CREATE INDEX IF NOT EXISTS idx_allowlist_cidr ON ip_allowlist (cidr);
+CREATE INDEX IF NOT EXISTS idx_access_requests_ip ON access_requests (ip, status);
 CREATE INDEX IF NOT EXISTS idx_limits_bank ON account_limits (bank_id);
 CREATE INDEX IF NOT EXISTS idx_tx_bank ON transactions (bank_id);
 CREATE INDEX IF NOT EXISTS idx_alert_bank ON alerts (bank_id);
@@ -301,12 +332,6 @@ _ADDED_COLUMNS = {
     },
 }
 
-# Surfaces that no longer exist. Dropping them keeps an old file from carrying dead tables.
-_DROPPED_TABLES = (
-    "DROP TABLE IF EXISTS ip_allowlist",
-    "DROP TABLE IF EXISTS access_requests",
-)
-
 
 def _migrate(conn: sqlite3.Connection) -> None:
     for table, columns in _ADDED_COLUMNS.items():
@@ -314,8 +339,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
         for name, ddl in columns.items():
             if name not in present:
                 conn.execute("ALTER TABLE " + table + " ADD COLUMN " + name + " " + ddl)
-    for statement in _DROPPED_TABLES:
-        conn.execute(statement)
 
 
 def init_db() -> None:

@@ -19,6 +19,9 @@ sys.path.insert(0, str(BACKEND))
 
 _TMP_DB = Path(tempfile.mkdtemp(prefix="kavach-test-")) / "kavach-test.db"
 os.environ["KAVACH_DB"] = str(_TMP_DB)
+# Bootstrap would let the first caller own the perimeter, which makes the
+# "unlisted address is refused" test depend on ordering instead of intent.
+os.environ["KAVACH_IP_BOOTSTRAP"] = "0"
 
 
 @pytest.fixture(scope="session")
@@ -37,6 +40,19 @@ def client(seeded):
 
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _open_perimeter(seeded):
+    """The suite signs in from documentation ranges, so list them once up front.
+
+    Loopback is open by default; these cover the addresses the tests invent for
+    themselves. ``test_perimeter.py`` uses an address outside every range.
+    """
+    from app import access
+
+    for cidr in ("10.0.0.0/8", "198.51.100.0/24", "203.0.113.0/24"):
+        access.add_entry(cidr, "all", "test range", "test:suite")
 
 
 @pytest.fixture()

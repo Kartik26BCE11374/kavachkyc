@@ -128,7 +128,7 @@ flowchart TB
 |---|---|
 | **front service** (`src/frontend`, `docker/frontend.Dockerfile`) | Serves the built SPA and proxies `/api` to the backend, so the browser talks to one origin and the client IP survives as `X-Forwarded-For`. |
 | **backend service** (`src/backend`, `docker/backend.Dockerfile`) | FastAPI app: session binding, auth, AML rules, AI scoring, audit chain, SSE live stream. Seeds a deterministic demo dataset on first boot. |
-| **Session binding** (`src/backend/app/access.py`) | No address allow list — the portals answer from anywhere. Authenticity rests on a session pinned to the /24 it was opened from, re-checked on every privileged request, plus the face step for customer accounts that enrolled one. |
+| **Perimeter** (`src/backend/app/access.py`) | The bank and FIU-IND portals answer only allow-listed addresses. An address that is not listed raises an access request that FIU-IND approves from the oversight console, which writes the matching entry. Every privileged session is also pinned to the /24 it was opened from and re-checked per request. The very first non-loopback caller enrols its site network once, so a fresh deployment stays reachable; revoking that entry really does close the perimeter. |
 | **Auth** (`src/backend/app/routers/auth.py`, `face.py`) | The consoles take a password and hand back a network-pinned session. A customer who enrolled a face gets a challenge instead, and only a matching face mints the token. |
 | **Tokenisation** (`src/backend/app/crypto.py`) | `HMAC-SHA256(value, platform_key)` → namespaced `tok_…`, plus masked labels such as `XXXXXX821L`. |
 | **Vaults** (`src/backend/app/crypto.py`) | Raw KYC is encrypted with a keystream derived from the *bank's* key and stored as an opaque blob, so the platform cannot decrypt it. |
@@ -220,6 +220,9 @@ Copy `.env.example` to `.env` to change any of these; the defaults are the demo 
 | `KAVACH_DEMO_MODE` | `1` | Seeded accounts share the documented password and `/api/auth/demo-accounts` answers; `0` randomises them. |
 | `KAVACH_SESSION_TTL` | `14400` | Session lifetime in seconds. |
 | `KAVACH_MAX_BODY_BYTES` | `262144` | Largest request body the API accepts. |
+| `KAVACH_IP_ALLOWLIST` | `1` | Gate the bank and FIU-IND portals on the `ip_allowlist` table. `0` opens them to any address. |
+| `KAVACH_ALLOW_LOOPBACK` | `1` | Keep loopback open for health checks and operations. |
+| `KAVACH_IP_BOOTSTRAP` | `1` | Until the first entry exists, the first non-loopback caller enrols its own block as owner — the whole RFC1918 site network when it arrives over a private address, its /24 when it arrives over a public one. It never fires twice. |
 | `KAVACH_ALLOWED_ORIGINS` | unset | Extra cross-origin callers; unset means same-origin only, which is what the single-origin deployment needs. |
 | `KAVACH_FACE_MAX_DISTANCE` | `12` | dHash Hamming ceiling for a face match. |
 | `KAVACH_FACE_MIN_MOTION` | `1.5` | Minimum liveness motion; a still photo scores near zero. |
@@ -305,10 +308,12 @@ for that bank only. Scores are blended with the AI percentile before ranking.
 
 ## 11. Security and privacy controls
 
-### 11.1 Sign-in and session binding
+### 11.1 Sign-in, perimeter and session binding
 
 | Control | Where |
 |---|---|
+| Bank and FIU-IND sign-in refused from an address that is not on the allow list (`ip_blocked`) | `app/access.py`, `routers/auth.py`, `app/deps.py` |
+| Unlisted address can request access; FIU-IND approves or denies from the oversight console | `routers/access.py`, `routers/admin.py`, `pages/admin/Access.tsx` |
 | Privileged sign-in mints a session bound to the network it was opened from | `src/backend/app/access.py`, `routers/auth.py` |
 | Face enrolment required before a new customer gets a session, and a face match on every later sign-in for that account | `routers/auth.py` |
 | Liveness measurement required — a still photo cannot enrol or verify | `src/frontend/src/lib/face.ts`, `app/face.py` |

@@ -1,10 +1,10 @@
-"""Shared FastAPI dependencies: session parsing, network binding and role guards.
+"""Shared FastAPI dependencies: session parsing, perimeter binding and role guards.
 
 A privileged request is checked in this order: role claim → the network the session was
-opened from. Staff portals authenticate with the password alone (the face step belongs to
-customers who enrolled one), so the binding is what stops a lifted token from walking into
-a console from somewhere else. Both checks live inside the role guard so a new bank or
-admin route cannot ship without them.
+opened from → the address allow list. Staff portals authenticate with the password alone
+(the face step belongs to customers who enrolled one), so the binding and the perimeter are
+what stop a lifted token from walking into a console from somewhere else. Every check lives
+inside the role guard so a new bank or admin route cannot ship without them.
 """
 
 from __future__ import annotations
@@ -53,11 +53,33 @@ def require_bound_network(request: Request, user: dict) -> None:
         raise _deny(403, "session_ip_changed", "This session was opened from another network — sign in again")
 
 
+def require_ip(request: Request, portal: str) -> None:
+    """The portal answers only addresses on the allow list (bank and FIU-IND only)."""
+    if portal not in access.PRIVILEGED:
+        return
+    ip = security.client_ip(request)
+    access.bootstrap_owner(ip)
+    ok, reason = access.allowed(ip, portal)
+    if ok:
+        return
+    security.record_event("ip.blocked", "high", None, ip, {"portal": portal, "path": request.url.path})
+    raise _deny(
+        403,
+        "ip_blocked",
+        "This address is not on the portal allow list",
+        ip=ip,
+        portal=portal,
+        reason=reason,
+        pending=bool(access.pending_for(ip)),
+    )
+
+
 def require(role: str):
     def guard(request: Request, user: dict = Depends(current_user)) -> dict:
         if user.get("role") != role:
             raise _deny(403, "role_mismatch", f"{role} portal access only")
         require_bound_network(request, user)
+        require_ip(request, role)
         return user
 
     return guard
@@ -69,6 +91,7 @@ def officer_or_admin(request: Request, user: dict = Depends(current_user)) -> di
     if role not in access.PRIVILEGED:
         raise _deny(403, "role_mismatch", "Officer or oversight console only")
     require_bound_network(request, user)
+    require_ip(request, role)
     return user
 
 
@@ -80,6 +103,7 @@ def session_user(request: Request, user: dict = Depends(current_user)) -> dict:
     """
     if user.get("role") in access.PRIVILEGED:
         require_bound_network(request, user)
+        require_ip(request, user["role"])
     return user
 
 

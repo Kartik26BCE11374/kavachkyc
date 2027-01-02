@@ -15,6 +15,7 @@ import {
   ListChecks,
   LogOut,
   Menu,
+  Network,
   Radio,
   ScrollText,
   Shield,
@@ -86,6 +87,7 @@ export function navFor(portal: "customer" | "bank" | "admin"): NavItem[] {
     { to: "/app/admin/ai", label: "AI intelligence", icon: <Cpu size={16} /> },
     { to: "/app/admin/logs", label: "Logs & audit", icon: <ScrollText size={16} /> },
     { to: "/app/admin/security", label: "Security posture", icon: <ShieldCheck size={16} /> },
+    { to: "/app/admin/access", label: "Access control", icon: <Network size={16} /> },
   ];
 }
 
